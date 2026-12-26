@@ -318,3 +318,333 @@ async def test_production_service_blocks_localhost_end_to_end(tmp_path: Path) ->
     assert result.collection_status == CollectionStatus.BLOCKED
     assert result.website is None
     assert result.errors[0].code == "SSRF_BLOCKED"
+
+
+@pytest.mark.asyncio
+async def test_oversized_screenshot_storage_error_returns_partial(
+    mock_server: tuple[int, _MockSiteState],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from backend.evidence.models import ArtifactType
+    from backend.evidence.store import EvidenceSizeError, EvidenceStore
+
+    orig_store_bytes = EvidenceStore.store_bytes
+
+    def guarded_store(self: EvidenceStore, *args: Any, **kwargs: Any) -> Any:
+        if kwargs.get("artifact_type") == ArtifactType.SCREENSHOT:
+            raise EvidenceSizeError("Simulated screenshot > 10MB")
+        return orig_store_bytes(self, *args, **kwargs)
+
+    monkeypatch.setattr(EvidenceStore, "store_bytes", guarded_store)
+
+    port, _ = mock_server
+    service = WebsiteInvestigationService(evidence_root=tmp_path, policy=TEST_LOOPBACK_POLICY)
+    result = await service.investigate(
+        InvestigationRequest(indicator_id=uuid4(), target_url=f"http://127.0.0.1:{port}/normal")
+    )
+
+    assert result.collection_status == CollectionStatus.PARTIAL
+    assert result.website is not None
+    assert result.website.screenshot_path is None
+    assert any(err.code == "SCREENSHOT_SIZE_EXCEEDED" for err in result.errors)
+
+
+@pytest.mark.asyncio
+async def test_browser_closed_when_new_context_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import backend.investigation.browser as browser_mod
+    from backend.investigation.browser import capture_website_passively
+
+    closed = {"browser": False}
+
+    class _FakeBrowser:
+        async def new_context(self, **kwargs: Any) -> Any:
+            raise RuntimeError("new_context boom")
+
+        async def close(self) -> None:
+            closed["browser"] = True
+
+    class _FakeChromium:
+        async def launch(self, **kwargs: Any) -> _FakeBrowser:
+            return _FakeBrowser()
+
+    class _FakePW:
+        chromium = _FakeChromium()
+
+    class _FakePWCM:
+        async def __aenter__(self) -> _FakePW:
+            return _FakePW()
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+    monkeypatch.setattr(browser_mod, "async_playwright", lambda: _FakePWCM())
+
+    with pytest.raises(RuntimeError, match="new_context boom"):
+        await capture_website_passively(
+            investigation_id=uuid4(),
+            requested_url="http://127.0.0.1:8080/",
+            target_url="http://127.0.0.1:8080/",
+            preflight_redirects=[],
+            options=InvestigationOptions(),
+            evidence_root=tmp_path,
+            policy=TEST_LOOPBACK_POLICY,
+        )
+    assert closed["browser"] is True
+
+
+def test_analyzer_does_not_hardcode_html_size_exceeded() -> None:
+    from backend.investigation.models import InvestigationError, WebsiteSnapshot
+    from backend.investigation.website_analyzer import analyze_website_snapshot
+
+    inv_id = uuid4()
+    snap = WebsiteSnapshot(
+        requested_url="https://example.test/",
+        final_url="https://example.test/",
+        html_snapshot_path=None,
+    )
+
+    f_default = analyze_website_snapshot(investigation_id=inv_id, snapshot=snap, evidence=[], errors=[])
+    html_default = next(f for f in f_default if f.criterion_code == "WEB_HTML_SNAPSHOT")
+    assert html_default.not_assessable_reason == "HTML_SNAPSHOT_UNAVAILABLE"
+
+    f_storage = analyze_website_snapshot(
+        investigation_id=inv_id,
+        snapshot=snap,
+        evidence=[],
+        errors=[InvestigationError(code="HTML_STORAGE_FAILED", message="disk error", step="store")],
+    )
+    html_storage = next(f for f in f_storage if f.criterion_code == "WEB_HTML_SNAPSHOT")
+    assert html_storage.not_assessable_reason == "HTML_STORAGE_FAILED"
+
+
+@pytest.mark.asyncio
+async def test_browser_closed_when_context_close_fails_on_normal_and_error_paths(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import backend.investigation.browser as browser_mod
+    from backend.investigation.browser import capture_website_passively
+
+    events: list[str] = []
+
+    class _FakePopup:
+        async def close(self) -> None:
+            events.append("popup_close_fail")
+            raise RuntimeError("popup close boom")
+
+    class _FakePage:
+        url = "http://127.0.0.1:8080/"
+
+        def set_default_timeout(self, ms: int) -> None:
+            return None
+
+        def set_default_navigation_timeout(self, ms: int) -> None:
+            return None
+
+        def on(self, event: str, handler: Any) -> None:
+            if event == "popup":
+                handler(_FakePopup())
+
+        async def route(self, pattern: str, handler: Any) -> None:
+            return None
+
+        async def route_web_socket(self, pattern: str, handler: Any) -> None:
+            return None
+
+        async def goto(self, url: str, **kwargs: Any) -> Any:
+            raise RuntimeError("primary goto boom")
+
+    class _FakeContext:
+        def __init__(self, fail_close: bool) -> None:
+            self._fail_close = fail_close
+
+        async def new_page(self) -> _FakePage:
+            return _FakePage()
+
+        async def close(self) -> None:
+            events.append("context_close")
+            if self._fail_close:
+                raise RuntimeError("context close boom")
+
+    class _FakeBrowser:
+        def __init__(self, fail_context_close: bool) -> None:
+            self._fail_context_close = fail_context_close
+
+        async def new_context(self, **kwargs: Any) -> _FakeContext:
+            return _FakeContext(fail_close=self._fail_context_close)
+
+        async def close(self) -> None:
+            events.append("browser_close")
+
+    def make_pw_cm(fail_context_close: bool) -> Any:
+        class _FakeChromium:
+            async def launch(self, **kwargs: Any) -> _FakeBrowser:
+                return _FakeBrowser(fail_context_close=fail_context_close)
+
+        class _FakePW:
+            chromium = _FakeChromium()
+
+        class _FakePWCM:
+            async def __aenter__(self) -> _FakePW:
+                return _FakePW()
+
+            async def __aexit__(self, *args: Any) -> None:
+                return None
+
+        return _FakePWCM()
+
+    # Primary exception preserved AND browser.close() still runs even when context.close() fails
+    monkeypatch.setattr(browser_mod, "async_playwright", lambda: make_pw_cm(True))
+    with pytest.raises(RuntimeError, match="primary goto boom"):
+        await capture_website_passively(
+            investigation_id=uuid4(),
+            requested_url="http://127.0.0.1:8080/",
+            target_url="http://127.0.0.1:8080/",
+            preflight_redirects=[],
+            options=InvestigationOptions(),
+            evidence_root=tmp_path,
+            policy=TEST_LOOPBACK_POLICY,
+        )
+    assert "context_close" in events
+    assert "browser_close" in events
+
+    # Normal cleanup succeeds without recording cleanup errors
+    events.clear()
+    class _OkPage(_FakePage):
+        async def goto(self, url: str, **kwargs: Any) -> Any:
+            return type("Resp", (), {"status": 200})()
+
+        async def title(self) -> str:
+            return "OK"
+
+        async def evaluate(self, script: str) -> Any:
+            return [] if "querySelectorAll" in script else "hello"
+
+        async def content(self) -> str:
+            return "<html><title>OK</title><body>hello</body></html>"
+
+        async def screenshot(self, **kwargs: Any) -> bytes:
+            return b"\x89PNG\r\n\x1a\n"
+
+    class _OkContext(_FakeContext):
+        async def new_page(self) -> _FakePage:
+            return _OkPage()
+
+    class _OkBrowser(_FakeBrowser):
+        async def new_context(self, **kwargs: Any) -> _FakeContext:
+            return _OkContext(fail_close=self._fail_context_close)
+
+    def make_ok_cm(fail_context_close: bool) -> Any:
+        class _C:
+            async def launch(self, **kwargs: Any) -> _FakeBrowser:
+                return _OkBrowser(fail_context_close=fail_context_close)
+
+        class _P:
+            chromium = _C()
+
+        class _CM:
+            async def __aenter__(self) -> _P:
+                return _P()
+
+            async def __aexit__(self, *args: Any) -> None:
+                return None
+
+        return _CM()
+
+    monkeypatch.setattr(browser_mod, "async_playwright", lambda: make_ok_cm(True))
+    out_ctx_fail = await capture_website_passively(
+        investigation_id=uuid4(),
+        requested_url="http://127.0.0.1:8080/",
+        target_url="http://127.0.0.1:8080/",
+        preflight_redirects=[],
+        options=InvestigationOptions(),
+        evidence_root=tmp_path,
+        policy=TEST_LOOPBACK_POLICY,
+    )
+    assert "browser_close" in events
+    assert any(e.code == "BROWSER_CONTEXT_CLOSE_FAILED" for e in out_ctx_fail.errors)
+
+    events.clear()
+    monkeypatch.setattr(browser_mod, "async_playwright", lambda: make_ok_cm(False))
+    out_ok = await capture_website_passively(
+        investigation_id=uuid4(),
+        requested_url="http://127.0.0.1:8080/",
+        target_url="http://127.0.0.1:8080/",
+        preflight_redirects=[],
+        options=InvestigationOptions(),
+        evidence_root=tmp_path,
+        policy=TEST_LOOPBACK_POLICY,
+    )
+    assert events == ["popup_close_fail", "context_close", "browser_close"] or (
+        "context_close" in events and "browser_close" in events
+    )
+    assert out_ok.errors == []
+
+
+@pytest.mark.parametrize(
+    ("capture_flag", "errors", "expected_reason"),
+    [
+        (False, [], "SCREENSHOT_DISABLED"),
+        (
+            True,
+            [("SCREENSHOT_STORAGE_FAILED", "disk error")],
+            "SCREENSHOT_STORAGE_FAILED",
+        ),
+        (
+            True,
+            [("SCREENSHOT_SIZE_EXCEEDED", "too big")],
+            "SCREENSHOT_SIZE_EXCEEDED",
+        ),
+        (
+            True,
+            [("SCREENSHOT_FAILED", "playwright crash")],
+            "SCREENSHOT_CAPTURE_FAILED",
+        ),
+        (
+            True,
+            [("SCREENSHOT_BLOCKED", "blocked")],
+            "SCREENSHOT_BLOCKED",
+        ),
+        (True, [], "SCREENSHOT_UNAVAILABLE"),
+        (None, [], "SCREENSHOT_UNAVAILABLE_OR_DISABLED"),
+    ],
+)
+def test_analyzer_derives_accurate_screenshot_reasons(
+    capture_flag: bool | None,
+    errors: list[tuple[str, str]],
+    expected_reason: str,
+) -> None:
+    from backend.investigation.models import FindingStatus, InvestigationError, WebsiteSnapshot
+    from backend.investigation.website_analyzer import analyze_website_snapshot
+
+    inv_id = uuid4()
+    snap = WebsiteSnapshot(
+        requested_url="https://example.test/",
+        final_url="https://example.test/",
+        screenshot_path=None,
+    )
+    err_objs = [InvestigationError(code=c, message=m, step="browser_screenshot") for c, m in errors]
+    findings = analyze_website_snapshot(
+        investigation_id=inv_id,
+        snapshot=snap,
+        evidence=[],
+        errors=err_objs,
+        capture_screenshot=capture_flag,
+    )
+    ss_finding = next(f for f in findings if f.criterion_code == "WEB_SCREENSHOT_CAPTURE")
+    assert ss_finding.status == FindingStatus.NOT_ASSESSABLE
+    assert ss_finding.not_assessable_reason == expected_reason
+
+    snap_ok = snap.model_copy(update={"screenshot_path": "investigations/x/screenshots/y.png"})
+    findings_ok = analyze_website_snapshot(
+        investigation_id=inv_id,
+        snapshot=snap_ok,
+        evidence=[],
+        errors=[],
+        capture_screenshot=True,
+    )
+    assert all(f.criterion_code != "WEB_SCREENSHOT_CAPTURE" for f in findings_ok)

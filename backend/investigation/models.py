@@ -37,6 +37,22 @@ class FindingStatus(str, Enum):
     NOT_ASSESSABLE = "NOT_ASSESSABLE"
 
 
+class WebsiteAccessState(str, Enum):
+    """Passive classification of target website accessibility without bypass."""
+
+    ACCESSIBLE = "ACCESSIBLE"
+    EXPIRED_OR_GONE = "EXPIRED_OR_GONE"
+    UNAVAILABLE = "UNAVAILABLE"
+    CAPTCHA_PROTECTED = "CAPTCHA_PROTECTED"
+    GEO_RESTRICTED = "GEO_RESTRICTED"
+    AUTH_REQUIRED = "AUTH_REQUIRED"
+    CONNECTION_FAILED = "CONNECTION_FAILED"
+    TLS_FAILED = "TLS_FAILED"
+    UNSUPPORTED_CONTENT = "UNSUPPORTED_CONTENT"
+    EMPTY_PAGE = "EMPTY_PAGE"
+    PARTIAL_COLLECTION = "PARTIAL_COLLECTION"
+
+
 class RedirectHop(BaseModel):
     """Single HTTP redirect hop observed during pre-flight or browser fetch."""
 
@@ -66,8 +82,11 @@ class WebsiteSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     requested_url: str
+    canonical_url: str | None = None
     final_url: str | None = None
     http_status: int | None = None
+    response_headers: dict[str, str] = Field(default_factory=dict)
+    access_state: WebsiteAccessState = WebsiteAccessState.ACCESSIBLE
     redirect_chain: list[RedirectHop] = Field(default_factory=list)
     page_title: str | None = None
     visible_text: str | None = None
@@ -78,6 +97,10 @@ class WebsiteSnapshot(BaseModel):
     screenshot_sha256: str | None = None
     html_snapshot_path: str | None = None
     html_sha256: str | None = None
+    http_headers_path: str | None = None
+    http_headers_sha256: str | None = None
+    redirect_chain_path: str | None = None
+    redirect_chain_sha256: str | None = None
     collected_at: datetime = Field(default_factory=utc_now)
 
 

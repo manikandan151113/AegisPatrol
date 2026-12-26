@@ -50,6 +50,11 @@ class WebsiteInvestigationService:
         self._resolver = resolver
         self._preflight_transport = preflight_transport
 
+    @property
+    def evidence_root(self) -> Path:
+        """Return configured evidence storage root path."""
+        return self._evidence_root
+
     async def investigate(self, request: InvestigationRequest) -> InvestigationResult:
         """Run URL safety checks, redirect validation, passive Playwright capture, and analysis."""
         investigation_id = uuid4()
@@ -111,6 +116,8 @@ class WebsiteInvestigationService:
             investigation_id=investigation_id,
             snapshot=capture.snapshot,
             evidence=capture.evidence,
+            errors=capture.errors,
+            capture_screenshot=request.options.capture_screenshot,
         )
 
         errors = list(capture.errors)

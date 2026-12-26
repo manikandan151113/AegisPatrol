@@ -113,11 +113,11 @@ async def test_private_script_iframe_and_websocket_blocked_and_surfaced(
 async def test_subresource_redirect_behavior_observed_honestly(
     sec_server: int, tmp_path: Path
 ) -> None:
-    """Observe whether Playwright route interception catches a 302 subresource redirect.
+    """Verify server-side 302 subresource redirect to metadata IP is blocked by LocalEgressProxy.
 
-    Playwright's page.route() does NOT reliably re-intercept server-side 302 redirects
-    for subresources; therefore we assert only that the investigation completes cleanly
-    and document this limitation rather than falsely claiming subresource redirects are blocked.
+    Playwright's page.route() alone does not reliably re-intercept server-side 302
+    redirects on subresources; LocalEgressProxy enforces connect-time SSRF blocking
+    on every hop (including subresource redirects) and surfaces the blocked event.
     """
     service = WebsiteInvestigationService(evidence_root=tmp_path, policy=TEST_LOOPBACK_POLICY)
     req = InvestigationRequest(
@@ -129,3 +129,7 @@ async def test_subresource_redirect_behavior_observed_honestly(
     result = await service.investigate(req)
     assert result.website is not None
     assert result.website.page_title == "Subresource Redirect Test"
+    assert any(
+        "169.254.169.254" in b.url and b.reason == "SSRF_BLOCKED"
+        for b in result.blocked_subrequests
+    )

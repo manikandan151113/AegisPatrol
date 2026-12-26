@@ -1,0 +1,12 @@
+{
+  "schema_version": "1.0",
+  "slots": [
+    {
+      "slot_id": "PAYMENT_SLOT_01",
+      "official_criterion_id": "SYNTH_01",
+      "criterion_name": "Missing approval metadata test",
+      "evaluator_key": "synthetic_eval",
+      "enabled": true
+    }
+  ]
+}

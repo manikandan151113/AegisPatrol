@@ -7,6 +7,7 @@ from uuid import UUID
 from backend.investigation.models import (
     EvidenceMetadata,
     FindingStatus,
+    InvestigationError,
     WebsiteFinding,
     WebsiteSnapshot,
 )
@@ -17,6 +18,8 @@ def analyze_website_snapshot(
     investigation_id: UUID,
     snapshot: WebsiteSnapshot,
     evidence: list[EvidenceMetadata],
+    errors: list[InvestigationError] | None = None,
+    capture_screenshot: bool | None = None,
 ) -> list[WebsiteFinding]:
     """Convert passive website snapshot into structured WebsiteFinding records."""
     evidence_ids = [item.evidence_id for item in evidence]
@@ -136,13 +139,20 @@ def analyze_website_snapshot(
 
     # 5. HTML snapshot & screenshot availability
     if snapshot.html_snapshot_path is None:
+        html_error_codes = [err.code for err in (errors or []) if err.code.startswith("HTML_")]
+        if "HTML_SIZE_EXCEEDED" in html_error_codes:
+            html_reason = "HTML_SIZE_EXCEEDED"
+        elif html_error_codes:
+            html_reason = html_error_codes[0]
+        else:
+            html_reason = "HTML_SNAPSHOT_UNAVAILABLE"
         findings.append(
             WebsiteFinding(
                 investigation_id=investigation_id,
                 criterion_code="WEB_HTML_SNAPSHOT",
                 title="HTML Snapshot Capture",
                 status=FindingStatus.NOT_ASSESSABLE,
-                not_assessable_reason="HTML_SIZE_EXCEEDED",
+                not_assessable_reason=html_reason,
                 severity_hint="unknown",
                 evidence_ids=evidence_ids,
                 details={},
@@ -150,13 +160,30 @@ def analyze_website_snapshot(
         )
 
     if snapshot.screenshot_path is None:
+        ss_error_codes = [err.code for err in (errors or []) if err.code.startswith("SCREENSHOT_")]
+        if capture_screenshot is False:
+            ss_reason = "SCREENSHOT_DISABLED"
+        elif "SCREENSHOT_SIZE_EXCEEDED" in ss_error_codes:
+            ss_reason = "SCREENSHOT_SIZE_EXCEEDED"
+        elif "SCREENSHOT_STORAGE_FAILED" in ss_error_codes:
+            ss_reason = "SCREENSHOT_STORAGE_FAILED"
+        elif "SCREENSHOT_BLOCKED" in ss_error_codes:
+            ss_reason = "SCREENSHOT_BLOCKED"
+        elif "SCREENSHOT_FAILED" in ss_error_codes:
+            ss_reason = "SCREENSHOT_CAPTURE_FAILED"
+        elif ss_error_codes:
+            ss_reason = ss_error_codes[0]
+        elif capture_screenshot is True:
+            ss_reason = "SCREENSHOT_UNAVAILABLE"
+        else:
+            ss_reason = "SCREENSHOT_UNAVAILABLE_OR_DISABLED"
         findings.append(
             WebsiteFinding(
                 investigation_id=investigation_id,
                 criterion_code="WEB_SCREENSHOT_CAPTURE",
                 title="Visual Screenshot Capture",
                 status=FindingStatus.NOT_ASSESSABLE,
-                not_assessable_reason="SCREENSHOT_UNAVAILABLE_OR_DISABLED",
+                not_assessable_reason=ss_reason,
                 severity_hint="unknown",
                 evidence_ids=evidence_ids,
                 details={},

@@ -216,3 +216,97 @@ def test_evidence_dir_rejects_path_traversal(tmp_path: Path) -> None:
         # Passing a non-UUID traversal string via type-ignore simulates tampering
         _safe_investigation_dir(tmp_path, "../../etc"  # type: ignore[arg-type]
         )
+
+
+@pytest.mark.parametrize(
+    "trailing_dot_url",
+    [
+        "http://localhost./",
+        "http://localhost.../",
+        "http://metadata.google.internal./",
+        "http://service.local./",
+        "http://127.0.0.1./",
+        "http://localhost\u3002/",
+        "http://./",
+    ],
+)
+def test_trailing_dot_hostnames_blocked(trailing_dot_url: str) -> None:
+    with pytest.raises(UrlSafetyError) as exc_info:
+        # Use PUBLIC_IP_RESOLVER to prove hostname blocklist/validation itself rejects it.
+        validate_url_safety(trailing_dot_url, policy=DEFAULT_SAFETY_POLICY, resolver=PUBLIC_IP_RESOLVER)
+    assert exc_info.value.code in {"SSRF_BLOCKED", "INVALID_URL"}
+
+
+@pytest.mark.asyncio
+async def test_redirect_validation_streams_without_buffering_body() -> None:
+    class _UnreadableBodyStream(httpx.AsyncByteStream):
+        async def __aiter__(self):  # type: ignore[no-untyped-def]
+            raise AssertionError("Pre-flight redirect check must not read response body")
+            yield b""  # pragma: no cover
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=_UnreadableBodyStream())
+
+    transport = httpx.MockTransport(handler)
+    target, hops = await validate_redirect_chain(
+        "https://public.example/large",
+        resolver=PUBLIC_IP_RESOLVER,
+        transport=transport,
+    )
+    assert target.normalized_url == "https://public.example/large"
+    assert hops == []
+
+
+@pytest.mark.parametrize(
+    "malformed_ipv6_url",
+    [
+        "http://[::1]./",
+        "http://[::1/",
+        "http://[not-ipv6]/",
+        "http://[gggg::1]/",
+        "http://[127.0.0.1]/",
+        "http://[2001:db8::1]foo/",
+    ],
+)
+def test_malformed_bracketed_ipv6_raises_structured_error(malformed_ipv6_url: str) -> None:
+    with pytest.raises(UrlSafetyError) as exc_info:
+        validate_url_safety(
+            malformed_ipv6_url,
+            policy=DEFAULT_SAFETY_POLICY,
+            resolver=PUBLIC_IP_RESOLVER,
+        )
+    assert exc_info.value.code == "INVALID_URL"
+
+
+def test_valid_bracketed_ipv6_handled_correctly() -> None:
+    # Public IPv6 literal passes normalization and IP validation.
+    target = validate_url_safety(
+        "https://[2606:2800:220:1:248:1893:25c8:1946]/",
+        policy=DEFAULT_SAFETY_POLICY,
+        resolver=PUBLIC_IP_RESOLVER,
+    )
+    assert target.normalized_url == "https://[2606:2800:220:1:248:1893:25c8:1946]/"
+    assert target.resolved_ips == ("2606:2800:220:1:248:1893:25c8:1946",)
+
+    # Loopback IPv6 literal blocked in production policy, allowed only in test loopback policy.
+    with pytest.raises(UrlSafetyError) as exc_info:
+        validate_url_safety("http://[::1]:8080/", policy=DEFAULT_SAFETY_POLICY)
+    assert exc_info.value.code == "SSRF_BLOCKED"
+
+    loop_target = validate_url_safety("http://[::1]:8080/", policy=NetworkSafetyPolicy(allow_loopback=True))
+    assert loop_target.normalized_url == "http://[::1]:8080/"
+
+
+@pytest.mark.asyncio
+async def test_redirect_to_malformed_ipv6_returns_structured_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(302, headers={"location": "http://[::1]./"})
+
+    transport = httpx.MockTransport(handler)
+    with pytest.raises(UrlSafetyError) as exc_info:
+        await validate_redirect_chain(
+            "https://public.example/start",
+            resolver=PUBLIC_IP_RESOLVER,
+            transport=transport,
+        )
+    assert exc_info.value.code in {"INVALID_URL", "INVALID_REDIRECT"}
