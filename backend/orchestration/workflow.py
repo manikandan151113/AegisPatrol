@@ -22,6 +22,32 @@ except ImportError:  # pragma: no cover - exercised via test that forces the fal
     LANGGRAPH_AVAILABLE = False
 
 import inspect
+import threading
+from contextlib import contextmanager
+
+# Person A's indicator/domain dedup and correlation are check-then-insert. Two writers at
+# once hit unique constraints (seen in the audit probe), so those steps run one at a time
+# per process. They take milliseconds; website checks stay concurrent.
+_WRITE_STEP_LOCK = threading.Lock()
+_RUNNING_CASES: set[str] = set()
+_RUNNING_GUARD = threading.Lock()
+
+
+class CaseRunInProgress(Exception):
+    """Raised when the same complaint is already being processed (e.g. a double click)."""
+
+
+@contextmanager
+def _claim_case(complaint_id: str):
+    with _RUNNING_GUARD:
+        if complaint_id in _RUNNING_CASES:
+            raise CaseRunInProgress(complaint_id)
+        _RUNNING_CASES.add(complaint_id)
+    try:
+        yield
+    finally:
+        with _RUNNING_GUARD:
+            _RUNNING_CASES.discard(complaint_id)
 
 from backend.database.models import Complaint, Indicator, Investigation, RiskAssessment
 from backend.database.repositories import AuditLogRepository
@@ -130,7 +156,8 @@ def build_case_workflow(services: OrchestrationServices, *, use_langgraph: bool 
             complaint = db.query(Complaint).filter(Complaint.id == state["complaint_id"]).first()
             if complaint is None:
                 return {"status": "NOT_FOUND", "errors": [f"Complaint '{state['complaint_id']}' not found."], "steps": ["extract"]}
-            result = IndicatorPipeline(db).extract_and_store_for_complaint(complaint)
+            with _WRITE_STEP_LOCK:
+                result = IndicatorPipeline(db).extract_and_store_for_complaint(complaint)
             indicators = [
                 {
                     "indicator_id": i.id,
@@ -153,7 +180,8 @@ def build_case_workflow(services: OrchestrationServices, *, use_langgraph: bool 
             correlator = HistoricalCorrelator(db)
             out = []
             for ind in state.get("indicators", []):
-                c = correlator.correlate_indicator(ind["indicator_id"])
+                with _WRITE_STEP_LOCK:
+                    c = correlator.correlate_indicator(ind["indicator_id"])
                 if c:
                     out.append(
                         {
@@ -379,7 +407,8 @@ async def run_case(
         "errors": [],
         "steps": [],
     }
-    final = await workflow.ainvoke(initial)
+    with _claim_case(complaint_id):
+        final = await workflow.ainvoke(initial)
     return final
 
 

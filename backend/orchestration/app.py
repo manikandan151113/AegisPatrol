@@ -21,6 +21,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
 
 from backend import main as core
 from backend.api import complaints, intelligence, risk
@@ -69,6 +70,13 @@ def create_app(services: OrchestrationServices | None = None) -> FastAPI:
 
     app.add_exception_handler(HTTPException, core.http_exception_handler)
     app.add_exception_handler(RequestValidationError, core.validation_exception_handler)
+
+    @app.exception_handler(IntegrityError)
+    async def _duplicate(request: Request, exc: IntegrityError):
+        # Two requests raced to insert the same record (e.g. a double-submitted upload). The
+        # database constraint kept the data correct; report it as a conflict, not a crash.
+        logger.warning("Integrity conflict on %s %s", request.method, request.url.path)
+        return _error(409, "DUPLICATE_RECORD", "This record was already saved by another request. Refresh to see it.")
 
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception):  # never expose stack traces

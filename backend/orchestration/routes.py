@@ -40,7 +40,7 @@ from backend.orchestration.scoring import (
     score_investigation,
 )
 from backend.orchestration.services import OrchestrationServices
-from backend.orchestration.workflow import run_case, summarize
+from backend.orchestration.workflow import CaseRunInProgress, run_case, summarize
 
 router = APIRouter()
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
@@ -98,29 +98,72 @@ async def run_case_workflow(
     services: OrchestrationServices = Depends(get_services),
 ):
     req = body or RunCaseRequest()
-    state = await run_case(
-        services,
-        complaint_id,
-        run_investigations=req.run_investigations,
-        max_targets=req.max_targets,
-        reinvestigate=req.reinvestigate,
-    )
+    try:
+        state = await run_case(
+            services,
+            complaint_id,
+            run_investigations=req.run_investigations,
+            max_targets=req.max_targets,
+            reinvestigate=req.reinvestigate,
+        )
+    except CaseRunInProgress:
+        raise api_error(
+            409,
+            "CASE_RUN_IN_PROGRESS",
+            "This case is already being processed. Wait for it to finish, then refresh.",
+        ) from None
     if state.get("status") == "NOT_FOUND":
         raise not_found("Complaint", complaint_id)
     return summarize(state)
 
 
-def _case_summary(db: Session, c: Complaint) -> dict[str, Any]:
-    indicators = db.query(Indicator).filter(Indicator.complaint_id == c.id).all()
-    ind_ids = [i.id for i in indicators]
-    invs = db.query(Investigation).filter(Investigation.indicator_id.in_(ind_ids)).all() if ind_ids else []
+def _case_summaries(db: Session, complaints: list[Complaint]) -> list[dict[str, Any]]:
+    """Summaries for many complaints in a fixed number of queries (no per-case N+1)."""
+    if not complaints:
+        return []
+    indicators = db.query(Indicator).filter(Indicator.complaint_id.in_([c.id for c in complaints])).all()
+    complaint_of = {i.id: i.complaint_id for i in indicators}
+    invs = (
+        db.query(Investigation).filter(Investigation.indicator_id.in_(list(complaint_of))).all()
+        if complaint_of
+        else []
+    )
     inv_ids = [i.id for i in invs]
     reviews = (
         db.query(OfficerReview).filter(OfficerReview.investigation_id.in_(inv_ids)).all() if inv_ids else []
     )
+    latest: dict[str, RiskAssessment] = {}
+    if inv_ids:
+        for a in db.query(RiskAssessment).filter(RiskAssessment.investigation_id.in_(inv_ids)).all():
+            cur = latest.get(a.investigation_id)
+            if cur is None or a.assessed_at > cur.assessed_at:
+                latest[a.investigation_id] = a
+
+    by_case: dict[str, dict[str, list[Any]]] = {c.id: {"ind": [], "inv": [], "rev": []} for c in complaints}
+    for i in indicators:
+        by_case[i.complaint_id]["ind"].append(i)
+    case_of_inv: dict[str, str] = {}
+    for inv in invs:
+        case_of_inv[inv.id] = complaint_of[inv.indicator_id]
+        by_case[case_of_inv[inv.id]]["inv"].append(inv)
+    for r in reviews:
+        by_case[case_of_inv[r.investigation_id]]["rev"].append(r)
+    return [
+        _summarize_case(c, by_case[c.id]["ind"], by_case[c.id]["inv"], by_case[c.id]["rev"], latest)
+        for c in complaints
+    ]
+
+
+def _summarize_case(
+    c: Complaint,
+    indicators: list[Indicator],
+    invs: list[Investigation],
+    reviews: list[OfficerReview],
+    latest: dict[str, RiskAssessment],
+) -> dict[str, Any]:
     bands = []
     for inv in invs:
-        a = _latest_assessment(db, inv.id)
+        a = latest.get(inv.id)
         if a:
             bands.append({"investigation_id": inv.id, "website": a.website_risk_band, "payment": a.payment_risk_band})
     if reviews:
@@ -156,7 +199,7 @@ def list_cases(
     db: Session = Depends(get_db),
 ):
     rows = db.query(Complaint).order_by(Complaint.ingested_at.desc()).offset(skip).limit(limit).all()
-    return [_case_summary(db, c) for c in rows]
+    return _case_summaries(db, rows)
 
 
 @router.get("/orchestration/cases/{complaint_id}", tags=["Orchestration"])
@@ -164,7 +207,7 @@ def get_case(complaint_id: str, db: Session = Depends(get_db)):
     c = db.query(Complaint).filter(Complaint.id == complaint_id).first()
     if c is None:
         raise not_found("Complaint", complaint_id)
-    summary = _case_summary(db, c)
+    summary = _case_summaries(db, [c])[0]
     indicators = db.query(Indicator).filter(Indicator.complaint_id == c.id).all()
     out_inds = []
     for i in indicators:
