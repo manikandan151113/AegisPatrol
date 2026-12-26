@@ -1,20 +1,17 @@
 # 02 — Common Engineering Context
 
 ## Purpose
-Shared engineering conventions followed by Person A, Person B, and Person C across AegisPatrol.
+Shared engineering standards for Person A, Person B, and Person C across AegisPatrol.
 
 ## Planned Stack
-- **Backend**: Python 3.11+, FastAPI, Pydantic
-- **Database**: SQLite (local-first)
-- **Frontend**: React, TypeScript, Vite
-- **Testing**: `pytest` (backend), frontend typecheck/build checks
+- **Backend:** Python 3.11+, FastAPI, Pydantic v2
+- **Database:** SQLite (local-first; schema in `06_DATABASE_SCHEMA.md`)
+- **Frontend:** React, TypeScript, Vite
+- **Testing:** `pytest` (backend), Node/Vite typecheck & build (frontend)
 
-## General Conventions
-- Keep functions modular, typed, and easy to test.
-- Load runtime configuration strictly from environment variables (documented in `.env.example`).
-- Never hardcode secrets, real credentials, or absolute local machine paths.
-- Use synthetic/anonymized data for all development, fixtures, and automated tests.
-- Avoid modifying files outside your assigned module without coordinating with the owner.
-
-## Status
-Initialized specification placeholder — finalize formatting, linting, and dependency management rules before implementation begins.
+## Shared Conventions
+- **UUIDs everywhere:** All primary keys and API resource IDs use UUIDv4 strings.
+- **Timestamps:** Store and return ISO-8601 UTC timestamps.
+- **Config:** Load all settings from `.env` (documented in `.env.example`); never hardcode secrets or machine-specific paths.
+- **No silent assumptions:** Mark missing official NCRP or payment-red-flag definitions as `TBD` rather than fabricating values.
+- **Schema coordination:** Any change to `backend/schemas/` requires agreement between Person A and Person B (and notification to Person C if API/UI payloads change).
