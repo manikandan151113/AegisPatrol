@@ -1,0 +1,117 @@
+name: AegisPatrol CI
+
+on:
+  push:
+    branches:
+      - main
+      - integration/mainline
+      - feature/intelligence-engine
+      - feature/investigation-engine
+  pull_request:
+    branches:
+      - main
+      - integration/mainline
+
+jobs:
+  backend-checks:
+    name: Backend Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install backend dependencies if requirements exist
+        id: deps
+        run: |
+          if [ -f "backend/requirements.txt" ]; then
+            echo "Found backend/requirements.txt — installing dependencies..."
+            python -m pip install --upgrade pip
+            pip install -r backend/requirements.txt
+            echo "installed=true" >> "$GITHUB_OUTPUT"
+          elif [ -f "requirements.txt" ]; then
+            echo "Found requirements.txt — installing dependencies..."
+            python -m pip install --upgrade pip
+            pip install -r requirements.txt
+            echo "installed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No requirements.txt found yet — skipping backend dependency installation."
+            echo "installed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run available Python tests
+        run: |
+          TEST_FILES=$(find tests -type f \( -name "test_*.py" -o -name "*_test.py" \) 2>/dev/null || true)
+          if [ -z "$TEST_FILES" ]; then
+            echo "::notice::No Python test files implemented yet — skipping pytest (not a test failure)."
+            exit 0
+          fi
+
+          if ! python -m pytest --version >/dev/null 2>&1; then
+            echo "::warning::Test files exist, installing pytest to execute them..."
+            python -m pip install pytest
+          fi
+
+          python -m pytest -v
+
+  frontend-checks:
+    name: Frontend Build & Type Checks
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check for frontend package.json
+        id: check_frontend
+        run: |
+          if [ -f "frontend/package.json" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Found frontend/package.json."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No frontend/package.json found yet — skipping frontend checks (not a build failure)."
+          fi
+
+      - name: Set up Node.js
+        if: steps.check_frontend.outputs.exists == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install frontend dependencies
+        if: steps.check_frontend.outputs.exists == 'true'
+        working-directory: frontend
+        run: |
+          if [ -f "package-lock.json" ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Run frontend type check if script exists
+        if: steps.check_frontend.outputs.exists == 'true'
+        working-directory: frontend
+        run: |
+          if node -e "const pkg=require('./package.json'); process.exit(pkg.scripts && pkg.scripts.typecheck ? 0 : 1)"; then
+            npm run typecheck
+          elif node -e "const pkg=require('./package.json'); process.exit(pkg.scripts && pkg.scripts['type-check'] ? 0 : 1)"; then
+            npm run type-check
+          else
+            echo "::notice::No typecheck script defined in frontend/package.json — skipping."
+          fi
+
+      - name: Run frontend build if script exists
+        if: steps.check_frontend.outputs.exists == 'true'
+        working-directory: frontend
+        run: |
+          if node -e "const pkg=require('./package.json'); process.exit(pkg.scripts && pkg.scripts.build ? 0 : 1)"; then
+            npm run build
+          else
+            echo "::notice::No build script defined in frontend/package.json — skipping."
+          fi
