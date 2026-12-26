@@ -2,6 +2,7 @@ import { useState } from "react";
 import { defang, formatBytes, formatTime, shortHash } from "../components/format";
 import { ReviewForm } from "../components/ReviewForm";
 import { RiskMeter } from "../components/RiskMeter";
+import { Screenshot } from "../components/Screenshot";
 import { StatusChip, humanize } from "../components/StatusChip";
 import { useAsync } from "../hooks/useAsync";
 import { api, ApiError } from "../services/api";
@@ -222,7 +223,7 @@ export function InvestigationPage({
         )}
         {shot && (
           <figure className="shot">
-            <img src={api.screenshotUrl(shot)} alt="Screenshot captured during the check" referrerPolicy="no-referrer" />
+            <Screenshot evidenceId={shot} />
             <figcaption className="hint">Shown only after its hash was re-checked on the server.</figcaption>
           </figure>
         )}

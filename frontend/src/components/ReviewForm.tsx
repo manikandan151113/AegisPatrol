@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, ApiError } from "../services/api";
+import { api, ApiError, currentOfficer } from "../services/api";
 import type { Decision, RiskAssessment } from "../types/api";
 
 const DECISIONS: { value: Decision; label: string; help: string }[] = [
@@ -28,7 +28,8 @@ export function ReviewForm({
   assessment: RiskAssessment;
   onSubmitted: () => void;
 }) {
-  const [officer, setOfficer] = useState(readOfficer);
+  const signedIn = currentOfficer();
+  const [officer, setOfficer] = useState(() => signedIn ?? readOfficer());
   const [decision, setDecision] = useState<Decision>("REQUEST_MORE_EVIDENCE");
   const [rationale, setRationale] = useState("");
   const [official, setOfficial] = useState(false);
@@ -45,7 +46,7 @@ export function ReviewForm({
     setError(null);
     try {
       try {
-        localStorage.setItem(OFFICER_KEY, officer.trim());
+        if (!signedIn) localStorage.setItem(OFFICER_KEY, officer.trim());
       } catch {
         /* storage unavailable: officer ID is just not remembered */
       }
@@ -83,6 +84,8 @@ export function ReviewForm({
         <input
           value={officer}
           onChange={(e) => setOfficer(e.target.value)}
+          readOnly={signedIn !== null}
+          aria-describedby={signedIn ? "officer-locked" : undefined}
           maxLength={128}
           pattern="[A-Za-z0-9._@\-]+"
           title="Letters, digits and . _ @ - only"
@@ -90,6 +93,11 @@ export function ReviewForm({
           required
         />
       </label>
+      {signedIn && (
+        <span className="hint" id="officer-locked">
+          Recorded under your signed-in ID.
+        </span>
+      )}
       <fieldset className="decisions">
         <legend>Decision</legend>
         {DECISIONS.map((d) => (

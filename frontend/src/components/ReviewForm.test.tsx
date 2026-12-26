@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ReviewForm } from "./ReviewForm";
-import { api, ApiError } from "../services/api";
+import { api, ApiError, signOut } from "../services/api";
 import type { Review, RiskAssessment } from "../types/api";
 
 const isDisabled = (el: HTMLElement) => (el as HTMLInputElement).disabled;
@@ -29,6 +29,8 @@ function setup() {
 }
 
 const saved = { review_id: "r-1" } as Review;
+
+afterEach(() => signOut());
 
 describe("ReviewForm", () => {
   it("can't be submitted until officer ID and reason are filled in", async () => {
@@ -111,6 +113,24 @@ describe("ReviewForm", () => {
     finish(saved);
     await waitFor(() => expect(f.onSubmitted).toHaveBeenCalledOnce());
     expect(spy).toHaveBeenCalledOnce();
+  });
+
+  it("locks the officer ID to the signed-in officer", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ token: "t.s", officer_id: "officer-07", expires_at: Date.now() / 1000 + 3600 }), {
+        status: 200,
+      }),
+    );
+    await api.signIn("officer-07", "pw");
+    const spy = vi.spyOn(api, "submitReview").mockResolvedValue(saved);
+    const f = setup();
+    expect(valueOf(f.officer)).toBe("officer-07");
+    expect((f.officer as HTMLInputElement).readOnly).toBe(true);
+    await f.user.type(f.rationale, "Hold");
+    await f.user.click(f.submit());
+    await waitFor(() => expect(spy).toHaveBeenCalledOnce());
+    expect(spy.mock.calls[0][0].reviewer_id).toBe("officer-07");
+    signOut();
   });
 
   it("still saves when the browser blocks storage", async () => {

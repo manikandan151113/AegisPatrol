@@ -28,6 +28,8 @@ from backend.api import complaints, intelligence, risk
 from backend.database.connection import init_db
 from backend.database.models import utc_now_iso
 from backend.investigation.api_adapter import build_investigation_router
+from backend.orchestration.auth_routes import PUBLIC_PATHS
+from backend.orchestration.auth_routes import router as auth_router
 from backend.orchestration.routes import router as orchestration_router
 from backend.orchestration.services import OrchestrationServices, build_services
 from backend.orchestration.settings import load_settings
@@ -65,8 +67,27 @@ def create_app(services: OrchestrationServices | None = None) -> FastAPI:
         version="0.1.0",
         description="Integrated local-first cyber patrolling API (Person A + Person B + Person C).",
         lifespan=lifespan,
+        # With sign-in on, don't publish the interactive API explorer to anyone who can reach the port.
+        docs_url=None if services.auth else "/docs",
+        redoc_url=None if services.auth else "/redoc",
+        openapi_url=None if services.auth else "/openapi.json",
     )
     app.state.services = services
+    public = {f"{API_PREFIX}{p}" for p in PUBLIC_PATHS}
+
+    # Registered before the limits middleware, so it runs inside it (size limits apply first).
+    @app.middleware("http")
+    async def _require_officer(request: Request, call_next):
+        auth = services.auth
+        if auth is None or request.method == "OPTIONS" or request.url.path in public:
+            return await call_next(request)
+        header = request.headers.get("authorization", "")
+        token = header[7:].strip() if header[:7].lower() == "bearer " else ""
+        session = auth.verify_token(token) if token else None
+        if session is None:
+            return _error(401, "SIGN_IN_REQUIRED", "Sign in to continue. Your session may have expired.")
+        request.state.officer_id = session.officer_id
+        return await call_next(request)
 
     app.add_exception_handler(HTTPException, core.http_exception_handler)
     app.add_exception_handler(RequestValidationError, core.validation_exception_handler)
@@ -104,7 +125,7 @@ def create_app(services: OrchestrationServices | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=list(settings.allowed_origins),
         allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type"],
+        allow_headers=["Content-Type", "Authorization"],
         allow_credentials=False,
     )
 
@@ -112,6 +133,7 @@ def create_app(services: OrchestrationServices | None = None) -> FastAPI:
         app.include_router(r, prefix=API_PREFIX)
     app.include_router(build_investigation_router(services.controller), prefix=API_PREFIX)
     app.include_router(orchestration_router, prefix=API_PREFIX)
+    app.include_router(auth_router, prefix=API_PREFIX)
     app.add_api_route(f"{API_PREFIX}/health", core.health_check, methods=["GET"], tags=["Health"])
     return app
 

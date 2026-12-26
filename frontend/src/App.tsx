@@ -6,7 +6,8 @@ import { useAsync } from "./hooks/useAsync";
 import { AuditPage } from "./pages/AuditPage";
 import { CasePage } from "./pages/CasePage";
 import { InvestigationPage } from "./pages/InvestigationPage";
-import { api } from "./services/api";
+import { SignInPage } from "./pages/SignInPage";
+import { api, currentOfficer, onSignedOut, signOut } from "./services/api";
 
 type Route =
   | { view: "home" }
@@ -29,7 +30,9 @@ function go(path: string) {
 export default function App() {
   const [route, setRoute] = useState<Route>(() => parseHash(window.location.hash));
   const [queueKey, setQueueKey] = useState(0);
-  const cases = useAsync(() => api.listCases(), `cases-${queueKey}`);
+  const [officer, setOfficer] = useState<string | null>(currentOfficer);
+  const authConfig = useAsync(() => api.authConfig(), "auth-config");
+  const cases = useAsync(() => api.listCases(), `cases-${queueKey}-${officer ?? ""}`);
   const health = useAsync(() => api.health(), `health-${queueKey}`);
   const refresh = () => setQueueKey((k) => k + 1);
 
@@ -39,7 +42,20 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
+  useEffect(() => onSignedOut(() => setOfficer(null)), []);
+
   const selectedCase = route.view === "case" ? route.id : null;
+
+  if (authConfig.data?.auth_required && !officer) {
+    return (
+      <div className="shell shell-signin">
+        <header className="topbar">
+          <span className="brand">AegisPatrol</span>
+        </header>
+        <SignInPage onSignedIn={setOfficer} />
+      </div>
+    );
+  }
 
   return (
     <div className="shell">
@@ -58,6 +74,14 @@ export default function App() {
         <span className={`backend ${health.error ? "is-down" : health.data ? "is-up" : ""}`} role="status">
           {health.error ? "Backend offline" : health.data ? "Backend connected" : "Connecting…"}
         </span>
+        {officer && (
+          <span className="who">
+            Signed in as <strong>{officer}</strong>
+            <button className="btn btn-quiet" type="button" onClick={signOut}>
+              Sign out
+            </button>
+          </span>
+        )}
       </header>
 
       <aside className="rail" aria-label="Case queue">

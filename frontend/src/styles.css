@@ -796,3 +796,40 @@ tbody tr:last-child td {
     animation: none !important;
   }
 }
+
+/* Officer sign-in */
+.who {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  font-size: 0.875rem;
+}
+.btn-quiet {
+  background: transparent;
+  border-color: currentColor;
+  color: inherit;
+  padding: 0.25rem 0.75rem;
+}
+.shell-signin {
+  grid-template-columns: 1fr;
+  grid-template-areas: "top" "main";
+}
+.signin {
+  grid-area: main;
+  display: grid;
+  place-items: start center;
+  padding: 3rem 1rem;
+}
+.signin-card {
+  width: min(100%, 24rem);
+}
+.signin-card h1 {
+  font-size: 1.375rem;
+  margin: 0;
+}
+@media (max-width: 52rem) {
+  .who {
+    width: 100%;
+    justify-content: space-between;
+  }
+}

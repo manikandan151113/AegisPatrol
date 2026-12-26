@@ -423,9 +423,14 @@ class ReviewCreate(BaseModel):
 @router.post("/reviews", status_code=201, tags=["Officer Review"])
 def create_review(
     body: ReviewCreate,
+    request: Request,
     db: Session = Depends(get_db),
     services: OrchestrationServices = Depends(get_services),
 ):
+    signed_in = getattr(request.state, "officer_id", None)
+    if services.auth is not None and body.reviewer_id != signed_in:
+        # reviewer_id stays in the body for the shared contract, but can't name someone else.
+        raise api_error(403, "REVIEWER_MISMATCH", "Reviews are recorded under the signed-in officer only.")
     inv = db.query(Investigation).filter(Investigation.id == body.investigation_id).first()
     if inv is None:
         raise not_found("Investigation", body.investigation_id)

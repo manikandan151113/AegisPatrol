@@ -15,6 +15,7 @@ from backend.investigation.api_adapter import InvestigationApiController
 from backend.investigation.infra_service import InfrastructureInvestigationService
 from backend.investigation.person_b_pipeline import PersonBPipeline
 from backend.investigation.persistence_adapter import SqlAlchemySessionAdapter
+from backend.orchestration.auth import OfficerAuth
 from backend.orchestration.settings import OrchestrationSettings
 
 
@@ -25,6 +26,7 @@ class OrchestrationServices:
     pipeline: PersonBPipeline
     controller: InvestigationApiController
     session_factory: Callable
+    auth: OfficerAuth | None = None  # set only when AUTH_REQUIRED=true
 
 
 def build_services(
@@ -50,10 +52,16 @@ def build_services(
         persistence=persistence,
         overall_timeout_seconds=float(settings.investigation_timeout_seconds) * 3,
     )
+    auth = (
+        OfficerAuth(settings.auth_secret, settings.officers_file, session_seconds=settings.session_hours * 3600)
+        if settings.auth_required
+        else None
+    )  # raises AuthConfigError (app refuses to start) if enabled but misconfigured
     return OrchestrationServices(
         settings=settings,
         evidence_store=store,
         pipeline=pipeline,
         controller=controller,
         session_factory=session_factory,
+        auth=auth,
     )

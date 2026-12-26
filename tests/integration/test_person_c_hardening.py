@@ -194,3 +194,145 @@ def test_backup_refuses_repo_destination_and_unsafe_manifest_paths(case_with_evi
     mf["files"].append({"path": "../../outside.txt", "sha256": "0" * 64})
     (out / "manifest.json").write_text(json.dumps(mf))
     assert any("Unsafe path" in p for p in bk.verify_backup(out).problems)
+
+
+# --- 5. Officer sign-in (AUTH_REQUIRED=true) -----------------------------------------------
+
+import dataclasses  # noqa: E402
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from backend.database.connection import get_db  # noqa: E402
+from backend.orchestration import auth as auth_mod  # noqa: E402
+from backend.orchestration.app import create_app  # noqa: E402
+from backend.orchestration.services import build_services  # noqa: E402
+
+SECRET = "s" * 40  # synthetic test secret
+PASSWORD = "correct horse battery"
+
+
+@pytest.fixture()
+def secure(env, tmp_path):
+    officers = tmp_path / "private" / "officers.json"
+    auth_mod.add_officer(officers, "officer-01", PASSWORD)
+    auth_mod.add_officer(officers, "officer-02", PASSWORD)
+    settings = dataclasses.replace(env["settings"], auth_required=True, auth_secret=SECRET, officers_file=officers)
+    services = build_services(
+        settings, pipeline=env["services"].pipeline, evidence_store=env["store"], session_factory=env["Session"]
+    )
+    app = create_app(services)
+
+    def _db():
+        db = env["Session"]()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = _db
+    return {"client": TestClient(app), "services": services, "officers": officers, "open": env["client"]}
+
+
+def _login(client, officer="officer-01", password=PASSWORD):
+    return client.post("/api/v1/auth/login", json={"officer_id": officer, "password": password})
+
+
+def _auth(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_auth_is_off_by_default(env):
+    assert env["client"].get("/api/v1/auth/config").json() == {"auth_required": False}
+    assert env["client"].post("/api/v1/auth/login", json={"officer_id": "a", "password": "b"}).status_code == 404
+
+
+def test_refuses_to_start_when_misconfigured(env, tmp_path):
+    officers = tmp_path / "o.json"
+    auth_mod.add_officer(officers, "officer-01", PASSWORD)
+    for secret, path, match in [("short", officers, "AUTH_SECRET"), (SECRET, tmp_path / "missing.json", "not found")]:
+        settings = dataclasses.replace(env["settings"], auth_required=True, auth_secret=secret, officers_file=path)
+        with pytest.raises(auth_mod.AuthConfigError, match=match):
+            build_services(settings, pipeline=env["services"].pipeline, evidence_store=env["store"])
+
+
+def test_secret_never_appears_in_settings_repr(secure):
+    assert SECRET not in repr(secure["services"].settings)
+    assert PASSWORD not in secure["officers"].read_text()
+
+
+def test_everything_but_health_and_login_needs_a_token(secure):
+    c = secure["client"]
+    assert c.get("/api/v1/health").status_code == 200
+    assert c.get("/api/v1/auth/config").json() == {"auth_required": True}
+    for method, path in [("get", "/api/v1/orchestration/cases"), ("get", "/api/v1/complaints"),
+                         ("post", "/api/v1/reviews"), ("get", "/api/v1/orchestration/audit")]:
+        res = getattr(c, method)(path)
+        assert res.status_code == 401, path
+        assert res.json()["error"]["code"] == "SIGN_IN_REQUIRED"
+    for hidden in ("/docs", "/openapi.json"):  # not published: blocked (401) or removed (404)
+        assert c.get(hidden).status_code in (401, 404)
+
+
+def test_wrong_password_and_unknown_officer_look_the_same(secure):
+    c = secure["client"]
+    a, b = _login(c, password="wrong password!"), _login(c, officer="nobody")
+    assert a.status_code == b.status_code == 401
+    assert a.json()["error"]["message"] == b.json()["error"]["message"]
+    token = _login(c).json()["token"]
+    actions = [e["action"] for e in c.get("/api/v1/orchestration/audit", headers=_auth(token)).json()]
+    assert actions.count("SIGN_IN_FAILED") == 2 and "SIGNED_IN" in actions
+
+
+def test_lockout_after_repeated_wrong_passwords(secure):
+    c = secure["client"]
+    for _ in range(auth_mod.MAX_FAILURES):
+        assert _login(c, password="wrong password!").status_code == 401
+    locked = _login(c)  # even the right password is refused while locked
+    assert locked.status_code == 429 and locked.json()["error"]["code"] == "TOO_MANY_ATTEMPTS"
+    assert _login(c, officer="officer-02").status_code == 200  # other officers unaffected
+
+
+def test_tampered_expired_and_disabled_tokens_are_rejected(secure):
+    c, auth = secure["client"], secure["services"].auth
+    token = _login(c).json()["token"]
+    assert c.get("/api/v1/orchestration/cases", headers=_auth(token)).status_code == 200
+
+    payload, sig = token.split(".")
+    forged = auth_mod._b64(auth_mod.json.dumps({"sub": "officer-02", "exp": 9999999999, "n": "x"}).encode())
+    for bad in (f"{forged}.{sig}", token[:-2] + "AA", "not-a-token", ""):
+        assert c.get("/api/v1/orchestration/cases", headers=_auth(bad)).status_code == 401
+
+    real_clock = auth._clock
+    auth._clock = lambda: real_clock() + 9 * 3600  # past the 8-hour session
+    assert c.get("/api/v1/orchestration/cases", headers=_auth(token)).status_code == 401
+    auth._clock = real_clock
+
+    officers = auth_mod.load_officers(secure["officers"])
+    officers["officer-01"]["disabled"] = True
+    auth_mod.save_officers(secure["officers"], officers)
+    assert c.get("/api/v1/orchestration/cases", headers=_auth(token)).status_code == 401
+
+
+def test_reviews_are_recorded_under_the_signed_in_officer_only(secure):
+    c = secure["client"]
+    h = _auth(_login(c).json()["token"])
+    res = c.post("/api/v1/complaints/upload", data={"incident_summary": f"Auth {SYNTH_URL}"}, headers=h)
+    cid = res.json().get("complaint_ids", [None])[0] or c.get("/api/v1/complaints", headers=h).json()[0]["complaint_id"]
+    state = c.post(f"/api/v1/orchestration/cases/{cid}/run", json={}, headers=h).json()
+    inv, ra = state["investigations"][0]["investigation_id"], state["assessments"][0]["risk_assessment_id"]
+    body = {"investigation_id": inv, "risk_assessment_id": ra, "decision": "HOLD", "rationale": "Waiting"}
+
+    other = c.post("/api/v1/reviews", json={**body, "reviewer_id": "officer-02"}, headers=h)
+    assert other.status_code == 403 and other.json()["error"]["code"] == "REVIEWER_MISMATCH"
+    mine = c.post("/api/v1/reviews", json={**body, "reviewer_id": "officer-01"}, headers=h)
+    assert mine.status_code == 201 and mine.json()["reviewer_id"] == "officer-01"
+
+
+def test_cors_preflight_allows_the_authorization_header(secure):
+    res = secure["client"].options(
+        "/api/v1/orchestration/cases",
+        headers={"Origin": "http://localhost:5173", "Access-Control-Request-Method": "GET",
+                 "Access-Control-Request-Headers": "authorization"},
+    )
+    assert res.status_code == 200
+    assert "authorization" in res.headers["access-control-allow-headers"].lower()

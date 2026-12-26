@@ -36,6 +36,24 @@ def _evidence_root() -> Path:
     return path if path.is_absolute() else (REPO_ROOT / path).resolve()
 
 
+def _bool_env(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    value = raw.strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"{name} must be true or false, got {raw!r}.")
+
+
+def _officers_file() -> Path:
+    raw = os.getenv("OFFICERS_FILE", "./data/private/officers.json")  # data/private/ is git-ignored
+    path = Path(raw)
+    return path if path.is_absolute() else (REPO_ROOT / path).resolve()
+
+
 @dataclass(frozen=True)
 class OrchestrationSettings:
     evidence_root: Path = field(default_factory=_evidence_root)
@@ -52,6 +70,13 @@ class OrchestrationSettings:
             "MAX_UPLOAD_BYTES", 10 * 1024 * 1024, minimum=1024, maximum=200 * 1024 * 1024
         )
     )
+
+
+    # Officer sign-in (see backend/orchestration/auth.py). Off by default for local demos.
+    auth_required: bool = field(default_factory=lambda: _bool_env("AUTH_REQUIRED", False))
+    auth_secret: str = field(default_factory=lambda: os.getenv("AUTH_SECRET", ""), repr=False)
+    officers_file: Path = field(default_factory=_officers_file)
+    session_hours: int = field(default_factory=lambda: _int_env("AUTH_SESSION_HOURS", 8, minimum=1, maximum=24))
 
 
 def load_settings() -> OrchestrationSettings:
