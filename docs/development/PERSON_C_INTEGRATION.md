@@ -64,11 +64,42 @@ browser talks to one origin.
 
 ## Test results (local, Windows, Python 3.12)
 
-- Full suite: **292 passed, 6 skipped** (the skips are Person B's OCR and Windows-symlink tests).
+- Full suite: **311 passed, 6 skipped** (the skips are Person B's OCR and Windows-symlink tests).
+- Dashboard: `npm test` runs **22 Vitest tests** (review form, defanging, sign-in session).
 - Same Person C tests with LangGraph blocked (simulating current CI): all pass.
 - Frontend: `npm run typecheck` and `npm run build` pass.
 - Manually exercised in a browser: upload → process → passive check of `example.com` → score →
   view screenshot → approve escalation with official action → activity log; phone width layout.
+
+## Hardening (branch `feature/person-c-hardening`)
+
+- **Double clicks are safe.** A second "Process case" for the same complaint gets `409
+  CASE_RUN_IN_PROGRESS`, and duplicate inserts return `409 DUPLICATE_RECORD` instead of `500`.
+- **Case list** uses a fixed number of queries, however many cases there are.
+- **Backups** keep evidence provable:
+
+  ```powershell
+  .venv\Scripts\python -m backend.orchestration.backup create          # to ..\AegisPatrol-backups
+  .venv\Scripts\python -m backend.orchestration.backup verify <folder>
+  .venv\Scripts\python -m backend.orchestration.backup restore <folder> --replace   # stop the app first
+  ```
+
+  `verify` checks every evidence file against the hash recorded at capture, not just the backup's
+  own manifest. Restore never deletes: current data is renamed `*.pre-restore-<time>`. Backups
+  inside the repository are refused. Person B's log files have no capture hash in the database,
+  so they are protected by the backup manifest only.
+- **Officer sign-in** (off by default). To turn it on:
+
+  ```powershell
+  .venv\Scripts\python -m backend.orchestration.auth add-officer officer-01   # prompts for a password
+  # then set AUTH_REQUIRED=true and AUTH_SECRET=<32+ random characters> in your local .env
+  ```
+
+  With it on, every API call needs a sign-in, and reviews are recorded under the signed-in officer
+  only. It is not HTTPS: for use beyond this machine, put it behind TLS too.
+- **Findings-to-criteria mapping:** proposal in `PROPOSAL_FINDINGS_TO_CRITERIA.md`, awaiting the team.
+- **Dashboard tests need Node 22+** (Vitest 5, jsdom 31). CI uses Node 20 and does not run
+  `npm test` yet. Suggest switching CI to Node 22 and adding `npm test`.
 
 ## Issues found — Person A
 
@@ -125,6 +156,10 @@ orchestration path always uses real indicators, but the direct endpoint should c
 | --- | --- | --- |
 | `MAX_TARGETS_PER_CASE` | `3` | Sites checked per workflow run (1–10) |
 | `MAX_UPLOAD_BYTES` | `10485760` | Largest accepted request body |
+| `AUTH_REQUIRED` | `false` | Require officer sign-in |
+| `AUTH_SECRET` | none | Signs sessions; 32+ characters; required when sign-in is on. Never commit it |
+| `OFFICERS_FILE` | `data/private/officers.json` | Officer accounts (git-ignored folder) |
+| `AUTH_SESSION_HOURS` | `8` | Session length (1–24) |
 
 Existing ones used: `EVIDENCE_STORAGE_DIR`, `INVESTIGATION_TIMEOUT_SECONDS`, `MAX_REDIRECTS`,
 `ALLOWED_ORIGINS`, `DATABASE_URL`. These should be added to `.env.example` after team review.
