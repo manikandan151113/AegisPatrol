@@ -218,7 +218,8 @@ def secure(env, tmp_path):
     auth_mod.add_officer(officers, "officer-02", PASSWORD)
     settings = dataclasses.replace(env["settings"], auth_required=True, auth_secret=SECRET, officers_file=officers)
     services = build_services(
-        settings, pipeline=env["services"].pipeline, evidence_store=env["store"], session_factory=env["Session"]
+        settings, pipeline=env["services"].pipeline, evidence_store=env["store"], session_factory=env["Session"],
+        llm=None,
     )
     app = create_app(services)
 

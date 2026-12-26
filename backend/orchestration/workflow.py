@@ -23,6 +23,7 @@ except ImportError:  # pragma: no cover - exercised via test that forces the fal
 
 import inspect
 import threading
+import time
 from contextlib import contextmanager
 
 # Person A's indicator/domain dedup and correlation are check-then-insert. Two writers at
@@ -53,6 +54,9 @@ from backend.database.models import Complaint, Indicator, Investigation, RiskAss
 from backend.database.repositories import AuditLogRepository
 from backend.intelligence.correlation import HistoricalCorrelator
 from backend.intelligence.deduplication import IndicatorPipeline
+from backend.intelligence.normalization import compute_dedup_hash, normalize_url
+from backend.orchestration.classifier import classify_investigation
+from backend.orchestration.planner import candidate_actions, choose_next
 from backend.orchestration.scoring import (
     ORCHESTRATION_SCORING_VERSION,
     SCORABLE_INVESTIGATION_STATUSES,
@@ -68,8 +72,11 @@ def _assessment_summary(a: RiskAssessment, *, reused: bool) -> dict[str, Any]:
     return {
         "investigation_id": a.investigation_id,
         "risk_assessment_id": a.id,
+        "website_score_pct": a.website_score_pct,
+        "payment_score_pct": a.payment_score_pct,
         "website_risk_band": a.website_risk_band,
         "payment_risk_band": a.payment_risk_band,
+        "model_confidence": a.model_confidence,
         "website_coverage_pct": a.website_coverage_pct,
         "payment_coverage_pct": a.payment_coverage_pct,
         "reused": reused,
@@ -90,6 +97,10 @@ class CaseState(TypedDict, total=False):
     errors: list[str]
     status: str
     engine: str
+    classifications: dict[str, dict[str, Any]]  # investigation_id -> advisory model view
+    agent_actions: list[dict[str, Any]]  # every next-step decision, with who decided and why
+    next_action: dict[str, Any]
+    started_at: float
 
 
 def _target_url(ind: Indicator) -> str | None:
@@ -130,10 +141,10 @@ class _SequentialGraph:
             return mapping[router(state)]
         return self._edges[node]
 
-    async def ainvoke(self, initial: dict[str, Any]) -> dict[str, Any]:
+    async def ainvoke(self, initial: dict[str, Any], config: dict[str, Any] | None = None) -> dict[str, Any]:
         state = dict(initial)
         node = self._edges[START]
-        for _ in range(len(self._nodes) + 1):
+        for _ in range(int((config or {}).get("recursion_limit", 100))):
             if node == END:
                 return state
             out = self._nodes[node](state)
@@ -245,6 +256,46 @@ def build_case_workflow(services: OrchestrationServices, *, use_langgraph: bool 
             return "investigate"
         return "finalize"
 
+    async def _run_target(indicator_id: str, target_url: str) -> dict[str, Any]:
+        """One passive check through Person B's controller (SSRF checks, limits, evidence)."""
+        payload = {
+            "indicator_id": indicator_id,
+            "target_url": target_url,
+            "options": {
+                "capture_screenshot": True,
+                "max_redirects": settings.max_redirects,
+                "timeout_seconds": settings.investigation_timeout_seconds,
+            },
+        }
+        http_status, content = await services.controller.create_investigation(payload)
+        entry: dict[str, Any] = {
+            "indicator_id": indicator_id,
+            "target_url": target_url,
+            "http_status": http_status,
+            "reused": False,
+        }
+        if "error" in content:
+            entry["status"] = "BLOCKED" if content["error"]["code"] == "SSRF_BLOCKED" else "FAILED"
+            entry["error_code"] = content["error"]["code"]
+            entry["error"] = content["error"]["message"]
+            # The controller persists before returning SSRF_BLOCKED; surface that row too.
+            db = session_factory()
+            try:
+                row = (
+                    db.query(Investigation)
+                    .filter(Investigation.indicator_id == indicator_id)
+                    .order_by(Investigation.started_at.desc())
+                    .first()
+                )
+                if row is not None and row.target_url == target_url:
+                    entry["investigation_id"] = row.id
+            finally:
+                db.close()
+        else:
+            entry["investigation_id"] = content["investigation_id"]
+            entry["status"] = content["status"]
+        return entry
+
     async def investigate(state: CaseState) -> CaseState:
         results: list[dict[str, Any]] = []
         for t in state.get("targets", []):
@@ -264,68 +315,61 @@ def build_case_workflow(services: OrchestrationServices, *, use_langgraph: bool 
                 finally:
                     db.close()
                 continue
-            payload = {
-                "indicator_id": t["indicator_id"],
-                "target_url": t["target_url"],
-                "options": {
-                    "capture_screenshot": True,
-                    "max_redirects": settings.max_redirects,
-                    "timeout_seconds": settings.investigation_timeout_seconds,
-                },
-            }
-            http_status, content = await services.controller.create_investigation(payload)
-            entry: dict[str, Any] = {
-                "indicator_id": t["indicator_id"],
-                "target_url": t["target_url"],
-                "http_status": http_status,
-                "reused": False,
-            }
-            if "error" in content:
-                entry["status"] = "BLOCKED" if content["error"]["code"] == "SSRF_BLOCKED" else "FAILED"
-                entry["error_code"] = content["error"]["code"]
-                entry["error"] = content["error"]["message"]
-                # The controller persists before returning SSRF_BLOCKED; surface that row too.
-                db = session_factory()
-                try:
-                    row = (
-                        db.query(Investigation)
-                        .filter(Investigation.indicator_id == t["indicator_id"])
-                        .order_by(Investigation.started_at.desc())
-                        .first()
-                    )
-                    if row is not None and row.target_url == t["target_url"]:
-                        entry["investigation_id"] = row.id
-                finally:
-                    db.close()
-            else:
-                entry["investigation_id"] = content["investigation_id"]
-                entry["status"] = content["status"]
-            results.append(entry)
+            results.append(await _run_target(t["indicator_id"], t["target_url"]))
         return {"investigations": results, "steps": state["steps"] + ["investigate"]}
 
+    def _prior_assessment(db: Any, investigation_id: str) -> RiskAssessment | None:
+        return (
+            db.query(RiskAssessment)
+            .filter(
+                RiskAssessment.investigation_id == investigation_id,
+                RiskAssessment.scoring_version == ORCHESTRATION_SCORING_VERSION,
+            )
+            .order_by(RiskAssessment.assessed_at.desc())
+            .first()
+        )
+
+    async def classify(state: CaseState) -> CaseState:
+        """Advisory local-model view of each new check. Skipped cleanly when the model is off."""
+        out = dict(state.get("classifications", {}))
+        for inv in state.get("investigations", []):
+            iid = inv.get("investigation_id")
+            if not iid or iid in out or inv.get("status") not in SCORABLE_INVESTIGATION_STATUSES:
+                continue
+            db = session_factory()
+            try:
+                if inv.get("reused") and _prior_assessment(db, iid) is not None:
+                    continue  # its existing assessment already carries the model view
+                if services.llm is None:
+                    out[iid] = {"status": "DISABLED", "reason": "Local model not configured (set LLM_MODEL_NAME)."}
+                else:
+                    out[iid] = await classify_investigation(services.llm, db, services.evidence_store, iid)
+            finally:
+                db.close()
+        return {"classifications": out, "steps": state["steps"] + ["classify"]}
+
     def score(state: CaseState) -> CaseState:
-        assessments: list[dict[str, Any]] = []
+        assessments: list[dict[str, Any]] = list(state.get("assessments", []))
+        done = {a["investigation_id"] for a in assessments}
         errors = list(state.get("errors", []))
         db = session_factory()
         try:
             for inv in state.get("investigations", []):
                 if inv.get("status") not in SCORABLE_INVESTIGATION_STATUSES or not inv.get("investigation_id"):
                     continue
+                if inv["investigation_id"] in done:
+                    continue
                 if inv.get("reused"):
-                    prior = (
-                        db.query(RiskAssessment)
-                        .filter(
-                            RiskAssessment.investigation_id == inv["investigation_id"],
-                            RiskAssessment.scoring_version == ORCHESTRATION_SCORING_VERSION,
-                        )
-                        .order_by(RiskAssessment.assessed_at.desc())
-                        .first()
-                    )
+                    prior = _prior_assessment(db, inv["investigation_id"])
                     if prior is not None:
                         assessments.append(_assessment_summary(prior, reused=True))
                         continue
+                view = state.get("classifications", {}).get(inv["investigation_id"])
+                confidence = view.get("confidence") if view and view.get("status") == "OK" else None
                 try:
-                    a = score_investigation(db, inv["investigation_id"])
+                    a = score_investigation(
+                        db, inv["investigation_id"], model_confidence=confidence, model_classification=view
+                    )
                 except ScoringConflict as exc:
                     errors.append(str(exc))
                     continue
@@ -333,6 +377,88 @@ def build_case_workflow(services: OrchestrationServices, *, use_langgraph: bool 
         finally:
             db.close()
         return {"assessments": assessments, "errors": errors, "steps": state["steps"] + ["score"]}
+
+    async def plan(state: CaseState) -> CaseState:
+        """Choose the next step from the permitted list, inside fixed step and time limits."""
+        actions = list(state.get("agent_actions", []))
+        used = sum(1 for a in actions if a["action"] != "STOP")
+        elapsed = time.monotonic() - state.get("started_at", time.monotonic())
+        if used >= settings.agent_max_steps or elapsed >= settings.agent_time_budget_seconds:
+            limit = "step" if used >= settings.agent_max_steps else "time"
+            decision: dict[str, Any] = {
+                "action": "STOP",
+                "decided_by": "limit",
+                "reason": f"Reached the {limit} limit for follow-up checks.",
+            }
+        else:
+            db = session_factory()
+            try:
+                options = candidate_actions(db, state)
+            finally:
+                db.close()
+            decision = await choose_next(services.llm, state, options)
+            decision["options"] = [
+                {k: o.get(k) for k in ("id", "action", "target_url") if o.get(k)} for o in options
+            ]
+        actions.append(decision)
+        db = session_factory()
+        try:
+            AuditLogRepository(db).log_event(
+                actor_type="system",
+                actor_id="orchestration_agent",
+                action="AGENT_STEP_CHOSEN",
+                entity_type="complaints",
+                entity_id=state["complaint_id"],
+                details={k: decision.get(k) for k in ("action", "target_url", "decided_by", "model", "reason", "options")},
+            )
+        finally:
+            db.close()
+        return {"agent_actions": actions, "next_action": decision, "steps": state["steps"] + ["plan"]}
+
+    def after_plan(state: CaseState) -> str:
+        return "finalize" if state.get("next_action", {}).get("action", "STOP") == "STOP" else "act"
+
+    def _derived_indicator(complaint_id: str, url: str, from_investigation_id: str) -> str:
+        """Record a URL found in a redirect chain as an indicator of the same complaint."""
+        norm = normalize_url(url)
+        dedup = compute_dedup_hash("url", norm)
+        with _WRITE_STEP_LOCK:
+            db = session_factory()
+            try:
+                existing = (
+                    db.query(Indicator)
+                    .filter(Indicator.complaint_id == complaint_id, Indicator.dedup_hash == dedup)
+                    .first()
+                )
+                if existing is not None:
+                    return existing.id
+                ind = Indicator(
+                    complaint_id=complaint_id,
+                    indicator_type="url",
+                    raw_value=url,
+                    normalized_value=norm,
+                    dedup_hash=dedup,
+                    extraction_source="deterministic_parser",  # parsed from the recorded redirect chain
+                    extraction_confidence=1.0,
+                    metadata_json=json.dumps(
+                        {"derived_from_investigation": from_investigation_id, "derivation": "redirect_chain"}
+                    ),
+                )
+                db.add(ind)
+                db.commit()
+                return ind.id
+            finally:
+                db.close()
+
+    async def act(state: CaseState) -> CaseState:
+        d = state["next_action"]
+        if d["action"] == "FOLLOW_REDIRECT":
+            indicator_id = _derived_indicator(state["complaint_id"], d["target_url"], d["from_investigation_id"])
+        else:  # RETRY_FAILED_CHECK
+            indicator_id = d["indicator_id"]
+        entry = await _run_target(indicator_id, d["target_url"])
+        entry["agent_step"] = d["action"]
+        return {"investigations": state["investigations"] + [entry], "steps": state["steps"] + ["act"]}
 
     def finalize(state: CaseState) -> CaseState:
         if state.get("status") == "NOT_FOUND":
@@ -358,6 +484,7 @@ def build_case_workflow(services: OrchestrationServices, *, use_langgraph: bool 
                     "indicator_count": len(state.get("indicators", [])),
                     "investigation_count": len(state.get("investigations", [])),
                     "assessment_count": len(state.get("assessments", [])),
+                    "agent_steps": sum(1 for a in state.get("agent_actions", []) if a["action"] != "STOP"),
                 },
             )
         finally:
@@ -373,7 +500,10 @@ def build_case_workflow(services: OrchestrationServices, *, use_langgraph: bool 
     graph.add_node("correlate", correlate)
     graph.add_node("select_targets", select_targets)
     graph.add_node("investigate", investigate)
+    graph.add_node("classify", classify)
     graph.add_node("score", score)
+    graph.add_node("plan", plan)
+    graph.add_node("act", act)
     graph.add_node("finalize", finalize)
     graph.add_edge(START, "extract")
     graph.add_conditional_edges("extract", after_extract, {"correlate": "correlate", "finalize": "finalize"})
@@ -381,8 +511,11 @@ def build_case_workflow(services: OrchestrationServices, *, use_langgraph: bool 
     graph.add_conditional_edges(
         "select_targets", after_select, {"investigate": "investigate", "finalize": "finalize"}
     )
-    graph.add_edge("investigate", "score")
-    graph.add_edge("score", "finalize")
+    graph.add_edge("investigate", "classify")
+    graph.add_edge("classify", "score")
+    graph.add_edge("score", "plan")
+    graph.add_conditional_edges("plan", after_plan, {"act": "act", "finalize": "finalize"})
+    graph.add_edge("act", "classify")
     graph.add_edge("finalize", END)
     return graph.compile()
 
@@ -406,9 +539,12 @@ async def run_case(
         "reinvestigate": reinvestigate,
         "errors": [],
         "steps": [],
+        "classifications": {},
+        "agent_actions": [],
+        "started_at": time.monotonic(),
     }
     with _claim_case(complaint_id):
-        final = await workflow.ainvoke(initial)
+        final = await workflow.ainvoke(initial, {"recursion_limit": 100})
     return final
 
 

@@ -34,6 +34,7 @@ export default function App() {
   const authConfig = useAsync(() => api.authConfig(), "auth-config");
   const cases = useAsync(() => api.listCases(), `cases-${queueKey}-${officer ?? ""}`);
   const health = useAsync(() => api.health(), `health-${queueKey}`);
+  const model = useAsync(() => api.llmStatus(), `llm-${queueKey}-${officer ?? ""}`);
   const refresh = () => setQueueKey((k) => k + 1);
 
   useEffect(() => {
@@ -74,6 +75,14 @@ export default function App() {
         <span className={`backend ${health.error ? "is-down" : health.data ? "is-up" : ""}`} role="status">
           {health.error ? "Backend offline" : health.data ? "Backend connected" : "Connecting…"}
         </span>
+        {model.data && (
+          <span
+            className={`backend ${model.data.available ? "is-up" : "is-off"}`}
+            title={model.data.reason ?? undefined}
+          >
+            {model.data.available ? `Model: ${model.data.model}` : model.data.enabled ? "Model offline" : "Model off"}
+          </span>
+        )}
         {officer && (
           <span className="who">
             Signed in as <strong>{officer}</strong>

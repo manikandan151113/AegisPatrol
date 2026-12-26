@@ -96,6 +96,7 @@ def score_investigation(
     investigation_id: str,
     *,
     model_confidence: float | None = None,
+    model_classification: dict[str, Any] | None = None,
 ) -> RiskAssessment:
     """Compute and store a new RiskAssessment for one investigation (append-only)."""
     inv = db.query(Investigation).filter(Investigation.id == investigation_id).first()
@@ -126,6 +127,8 @@ def score_investigation(
         "placeholder_catalogue_notice": (
             "Website and payment rule weights are TBD placeholders pending official specifications."
         ),
+        # Advisory local-model view (website and fraud type). Never used in the percentages above.
+        "model_classification": model_classification,
     }
 
     assessment = RiskAssessment(
@@ -167,7 +170,7 @@ def assessment_to_dict(row: RiskAssessment) -> dict[str, Any]:
     """Serialize a RiskAssessment in the 05_API_CONTRACT.md §2.6 shape (plus breakdown extras)."""
     breakdown = json.loads(row.breakdown_json or "{}")
 
-    def _cat(key: str, score: float | None, band: str, coverage: float) -> dict[str, Any]:
+    def _cat(key: str, score: float | None, band: str, coverage: float, confidence: float | None) -> dict[str, Any]:
         b = breakdown.get(key, {})
         return {
             "score_percentage": score,
@@ -177,15 +180,19 @@ def assessment_to_dict(row: RiskAssessment) -> dict[str, Any]:
             "coverage_percentage": coverage,
             "not_assessable_criteria": b.get("not_assessable_criteria", []),
             "contributing_rules": b.get("contributing_rules", []),
-            "model_confidence": row.model_confidence,
+            "model_confidence": confidence,
             "linked_evidence_ids": b.get("linked_evidence_ids", []),
         }
 
     return {
         "risk_assessment_id": row.id,
         "investigation_id": row.investigation_id,
-        "website_risk": _cat("website_risk", row.website_score_pct, row.website_risk_band, row.website_coverage_pct),
-        "payment_risk": _cat("payment_risk", row.payment_score_pct, row.payment_risk_band, row.payment_coverage_pct),
+        # The model classifies the website, so its confidence belongs to website risk only.
+        "website_risk": _cat(
+            "website_risk", row.website_score_pct, row.website_risk_band, row.website_coverage_pct, row.model_confidence
+        ),
+        "payment_risk": _cat("payment_risk", row.payment_score_pct, row.payment_risk_band, row.payment_coverage_pct, None),
+        "model_classification": breakdown.get("model_classification"),
         "excluded_findings": breakdown.get("excluded_findings", []),
         "partial_collection": breakdown.get("partial_collection", False),
         "scoring_version": row.scoring_version,

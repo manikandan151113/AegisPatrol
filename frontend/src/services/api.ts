@@ -150,6 +150,10 @@ export const api = {
     return URL.createObjectURL(blob);
   },
   authConfig: () => request<{ auth_required: boolean }>("/auth/config"),
+  llmStatus: () =>
+    request<{ enabled: boolean; available: boolean; model: string | null; reason: string | null }>(
+      "/orchestration/llm/status",
+    ),
   signIn: async (officer_id: string, password: string) => {
     const s = await request<StoredSession>("/auth/login", json({ officer_id, password }));
     writeSession(s);

@@ -20,8 +20,22 @@ const STEP_LABELS: Record<string, string> = {
   correlate: "Check history",
   select_targets: "Choose sites to check",
   investigate: "Check sites passively",
+  classify: "Model's view",
   score: "Score risk",
+  plan: "Choose next step",
   finalize: "Hand to officer",
+};
+
+const ACTION_LABELS: Record<string, string> = {
+  FOLLOW_REDIRECT: "Followed the redirect to",
+  RETRY_FAILED_CHECK: "Retried the check of",
+  STOP: "Stopped and handed to the officer",
+};
+
+const DECIDER_LABELS: Record<string, string> = {
+  local_llm: "Chosen by the local model",
+  rule: "Chosen by a fixed rule",
+  limit: "Limit reached",
 };
 
 export function CasePage({
@@ -121,6 +135,28 @@ export function CasePage({
             <p>
               Result: <StatusChip value={result.status} />
             </p>
+            {result.agent_actions && result.agent_actions.length > 0 && (
+              <div className="agent">
+                <h4>Next-step decisions</h4>
+                <ol>
+                  {result.agent_actions.map((a, n) => (
+                    <li key={n}>
+                      <strong>{ACTION_LABELS[a.action]}</strong>
+                      {a.target_url && (
+                        <>
+                          {" "}
+                          <code className="url">{defang(a.target_url)}</code>
+                        </>
+                      )}
+                      <span className="hint">
+                        {DECIDER_LABELS[a.decided_by]}
+                        {a.model ? ` (${a.model})` : ""}: {a.reason}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
             {result.errors.length > 0 && (
               <ul className="notes">
                 {result.errors.map((e) => (

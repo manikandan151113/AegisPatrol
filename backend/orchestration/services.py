@@ -16,6 +16,7 @@ from backend.investigation.infra_service import InfrastructureInvestigationServi
 from backend.investigation.person_b_pipeline import PersonBPipeline
 from backend.investigation.persistence_adapter import SqlAlchemySessionAdapter
 from backend.orchestration.auth import OfficerAuth
+from backend.orchestration.llm import LocalLlm, build_llm
 from backend.orchestration.settings import OrchestrationSettings
 
 
@@ -27,6 +28,7 @@ class OrchestrationServices:
     controller: InvestigationApiController
     session_factory: Callable
     auth: OfficerAuth | None = None  # set only when AUTH_REQUIRED=true
+    llm: LocalLlm | None = None  # local model; None means advisory steps are skipped
 
 
 def build_services(
@@ -35,6 +37,7 @@ def build_services(
     pipeline: PersonBPipeline | None = None,
     evidence_store: EvidenceStore | None = None,
     session_factory: Callable = SessionLocal,
+    llm: LocalLlm | None | str = "from-env",
 ) -> OrchestrationServices:
     settings.evidence_root.mkdir(parents=True, exist_ok=True)
     store = evidence_store or EvidenceStore(evidence_root=settings.evidence_root)
@@ -64,4 +67,5 @@ def build_services(
         controller=controller,
         session_factory=session_factory,
         auth=auth,
+        llm=build_llm() if llm == "from-env" else llm,  # type: ignore[arg-type]
     )

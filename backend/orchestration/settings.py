@@ -71,7 +71,11 @@ class OrchestrationSettings:
         )
     )
 
-
+    # Agentic follow-up steps (see planner.py): hard limits the model cannot change.
+    agent_max_steps: int = field(default_factory=lambda: _int_env("AGENT_MAX_STEPS", 2, minimum=0, maximum=5))
+    agent_time_budget_seconds: int = field(
+        default_factory=lambda: _int_env("AGENT_TIME_BUDGET_SECONDS", 240, minimum=10, maximum=1800)
+    )
     # Officer sign-in (see backend/orchestration/auth.py). Off by default for local demos.
     auth_required: bool = field(default_factory=lambda: _bool_env("AUTH_REQUIRED", False))
     auth_secret: str = field(default_factory=lambda: os.getenv("AUTH_SECRET", ""), repr=False)

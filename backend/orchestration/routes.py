@@ -192,6 +192,14 @@ def _summarize_case(
     }
 
 
+@router.get("/orchestration/llm/status", tags=["Orchestration"])
+async def llm_status(services: OrchestrationServices = Depends(get_services)):
+    """Is the local model configured, running and downloaded? Shown in the dashboard header."""
+    if services.llm is None:
+        return {"enabled": False, "available": False, "model": None, "reason": "Local model not configured (set LLM_MODEL_NAME)."}
+    return {"enabled": True, **(await services.llm.status())}
+
+
 @router.get("/orchestration/cases", tags=["Orchestration"])
 def list_cases(
     skip: int = Query(0, ge=0),

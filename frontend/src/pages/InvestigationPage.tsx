@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { defang, formatBytes, formatTime, shortHash } from "../components/format";
 import { ReviewForm } from "../components/ReviewForm";
+import { ModelView } from "../components/ModelView";
 import { RiskMeter } from "../components/RiskMeter";
 import { Screenshot } from "../components/Screenshot";
 import { StatusChip, humanize } from "../components/StatusChip";
@@ -99,6 +100,7 @@ export function InvestigationPage({
               Scored {formatTime(latest.assessed_at)} with rules {latest.scoring_version}. Rule weights are placeholders
               until the official criteria are approved.
             </p>
+            <ModelView view={latest.model_classification} />
             {latest.excluded_findings.length > 0 && (
               <details className="excluded">
                 <summary>{latest.excluded_findings.length} observations not used in the score</summary>

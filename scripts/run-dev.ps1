@@ -18,6 +18,19 @@ if (-not (Test-Path (Join-Path $root "frontend\node_modules"))) {
     Push-Location (Join-Path $root "frontend"); npm ci; Pop-Location
 }
 
+# Load the local, git-ignored .env (e.g. LLM_MODEL_NAME, AUTH_REQUIRED) into this process only.
+$envFile = Join-Path $root ".env"
+if (Test-Path $envFile) {
+    foreach ($line in Get-Content $envFile) {
+        # VITE_* is skipped: the dashboard uses its dev proxy, and .env.example's VITE_API_BASE_URL is out of date.
+        if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$' -and $Matches[1] -notlike "VITE_*") {
+            $value = $Matches[2].Trim().Trim('"').Trim("'")
+            [Environment]::SetEnvironmentVariable($Matches[1], $value, "Process")
+        }
+    }
+    Write-Host "Loaded settings from .env"
+}
+
 $backend = Start-Process -FilePath $python -WorkingDirectory $root -PassThru -NoNewWindow `
     -ArgumentList "-m", "uvicorn", "backend.orchestration.app:app", "--host", "127.0.0.1", "--port", "8000"
 try {

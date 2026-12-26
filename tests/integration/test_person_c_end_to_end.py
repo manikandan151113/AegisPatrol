@@ -56,7 +56,9 @@ def env(tmp_path: Path):
         ocr_runner=_FakeOcrRunner("Scan and pay demo@upi"),
     )
     settings = OrchestrationSettings(evidence_root=evidence_root, allowed_origins=("http://localhost:5173",))
-    services = build_services(settings, pipeline=pipeline, evidence_store=store, session_factory=Session)
+    services = build_services(
+        settings, pipeline=pipeline, evidence_store=store, session_factory=Session, llm=None
+    )
     app = create_app(services)
 
     def _db():
@@ -97,7 +99,7 @@ def test_full_case_workflow_stops_at_officer_review(env):
     cid = _upload(client, f"Victim paid via {SYNTH_URL} to demo@upi after a fake KYC call.", "SYN-001")
     state = _run(client, cid)
 
-    assert state["steps"] == ["extract", "correlate", "select_targets", "investigate", "score", "finalize"]
+    assert state["steps"] == ["extract", "correlate", "select_targets", "investigate", "classify", "score", "plan", "finalize"]
     assert state["status"] == "AWAITING_OFFICER_REVIEW"
     assert any(i["indicator_type"] == "url" for i in state["indicators"])
     inv = state["investigations"][0]
@@ -124,7 +126,7 @@ async def test_langgraph_and_fallback_engine_agree(env):
     fallback_cid = _upload(client, f"Fallback {SYNTH_URL}", "SYN-ENGINE-1")
     fb = await run_case(services, fallback_cid, use_langgraph=False)
     assert fb["engine"] == "sequential"
-    assert fb["steps"] == ["extract", "correlate", "select_targets", "investigate", "score", "finalize"]
+    assert fb["steps"] == ["extract", "correlate", "select_targets", "investigate", "classify", "score", "plan", "finalize"]
     assert fb["status"] == "AWAITING_OFFICER_REVIEW"
     if not LANGGRAPH_AVAILABLE:
         pytest.skip("LangGraph not installed; fallback verified.")

@@ -68,6 +68,27 @@ export interface WorkflowResult {
     error?: string;
   }[];
   assessments?: { investigation_id: string; risk_assessment_id: string }[];
+  agent_actions?: AgentAction[];
+}
+
+/** One next-step decision in the case workflow. The model can only pick from `options`. */
+export interface AgentAction {
+  action: "FOLLOW_REDIRECT" | "RETRY_FAILED_CHECK" | "STOP";
+  target_url?: string;
+  decided_by: "local_llm" | "rule" | "limit";
+  model?: string;
+  reason: string;
+}
+
+/** Advisory local-model view. Never part of the risk percentage. */
+export interface ModelClassification {
+  status: "OK" | "UNAVAILABLE" | "DISABLED";
+  reason?: string;
+  model?: string;
+  website_type?: string;
+  fraud_type?: string;
+  confidence?: number;
+  reasons?: string[];
 }
 
 export interface Finding {
@@ -112,6 +133,7 @@ export interface RiskAssessment {
   payment_risk: CategoryRisk;
   excluded_findings: { criterion_code: string; category: string; status: string; reason: string }[];
   partial_collection: boolean;
+  model_classification?: ModelClassification | null;
   scoring_version: string;
   assessed_at: string;
 }
