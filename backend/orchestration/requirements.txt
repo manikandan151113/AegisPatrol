@@ -1,0 +1,5 @@
+# Person C orchestration extras (install on top of requirements.txt and
+# backend/investigation/requirements.txt). The workflow falls back to a built-in
+# sequential runner if LangGraph is not installed, so CI stays green either way.
+langgraph==1.3.6
+uvicorn==0.58.0
