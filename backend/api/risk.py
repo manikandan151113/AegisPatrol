@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Body
 from sqlalchemy.orm import Session
 from backend.database.connection import get_db
 from backend.database.models import RiskAssessment
-from backend.intelligence.risk_engine import RiskScoringService
+from backend.intelligence.risk_engine import InvalidFindingError, RiskScoringService
 from backend.schemas.risk import RiskScoreRequest, RiskAssessmentResponse, CategoryRiskDetail
 
 router = APIRouter(tags=["Risk Engine"])
@@ -58,6 +58,15 @@ def compute_risk_score(
             recalculate=req.recalculate,
         )
         return _format_assessment(assessment)
+    except InvalidFindingError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "VALIDATION_ERROR",
+                "message": str(exc),
+                "details": [{"field": exc.field, "reason": str(exc)}],
+            },
+        )
     except ValueError:
         raise HTTPException(
             status_code=404,

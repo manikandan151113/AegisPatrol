@@ -157,20 +157,44 @@ def test_domain_normalization_and_lookalikes():
     assert leads[0][0] == "sbi-kyc-updates.com"
 
 def test_risk_engine_excludes_not_assessable():
-    # Website findings: 1 PRESENT (weight 2.0), 1 ABSENT (weight 2.5), rest NOT_ASSESSABLE
-    findings = [
-        {"criterion_code": "WEB_01_NO_TLS", "status": "PRESENT", "evidence_ids": ["ev-1"], "details": {"reason": "HTTP only"}},
-        {"criterion_code": "WEB_02_YOUNG_DOMAIN", "status": "ABSENT", "evidence_ids": ["ev-2"], "details": {}},
-        {"criterion_code": "WEB_03_BRAND_IMPERSONATION", "status": "NOT_ASSESSABLE", "evidence_ids": [], "details": {}},
+    # Explicitly injected synthetic test catalogue and thresholds (never active by default)
+    synthetic_web_catalogue = {
+        "SYN_WEB_01": {"title": "Synthetic rule 1", "weight": 2.0},
+        "SYN_WEB_02": {"title": "Synthetic rule 2", "weight": 2.5},
+        "SYN_WEB_03": {"title": "Synthetic rule 3", "weight": 3.0},
+    }
+    synthetic_pay_catalogue = {
+        "SYN_PAY_01": {"title": "Synthetic payment rule 1", "weight": 1.0},
+    }
+    synthetic_thresholds = [
+        (75.0, "CRITICAL"),
+        (50.0, "HIGH"),
+        (25.0, "MEDIUM"),
+        (0.0, "LOW"),
     ]
-    res = calculate_website_risk(findings)
+
+    findings = [
+        {"criterion_code": "SYN_WEB_01", "status": "PRESENT", "evidence_ids": ["ev-1"], "details": {"reason": "Synthetic present"}},
+        {"criterion_code": "SYN_WEB_02", "status": "ABSENT", "evidence_ids": ["ev-2"], "details": {}},
+        {"criterion_code": "SYN_WEB_03", "status": "NOT_ASSESSABLE", "evidence_ids": [], "details": {}},
+    ]
+    res = calculate_website_risk(
+        findings,
+        catalogue=synthetic_web_catalogue,
+        band_thresholds=synthetic_thresholds,
+    )
     # Assessable weight = 2.0 + 2.5 = 4.5; Risk weight = 2.0 -> 2.0 / 4.5 = 44.44%
     assert res["score_percentage"] == 44.44
+    assert res["coverage_percentage"] == 66.67  # Count-based: 2 / 3
     assert res["risk_band"] == "MEDIUM"
-    assert "WEB_03_BRAND_IMPERSONATION" in res["not_assessable_criteria"]
+    assert "SYN_WEB_03" in res["not_assessable_criteria"]
 
-    # Payment risk when all criteria are NOT_ASSESSABLE
-    pay_res = calculate_payment_risk([])
+    # Payment risk when explicitly configured catalogue exists but all criteria are NOT_ASSESSABLE
+    pay_res = calculate_payment_risk(
+        [],
+        catalogue=synthetic_pay_catalogue,
+        band_thresholds=synthetic_thresholds,
+    )
     assert pay_res["score_percentage"] is None
     assert pay_res["coverage_percentage"] == 0.0
     assert pay_res["risk_band"] == "INSUFFICIENT_DATA"
@@ -202,11 +226,11 @@ def test_risk_scoring_api_endpoint():
             id=generate_uuid(),
             investigation_id=inv_id,
             category="website",
-            criterion_code="WEB_01_NO_TLS",
-            title="No TLS",
+            criterion_code="SYN_WEB_01",
+            title="Synthetic finding",
             status="PRESENT",
             evidence_ids_json='["ev-101"]',
-            details_json='{"reason": "Certificate expired"}',
+            details_json='{"reason": "Synthetic observation"}',
             created_at=utc_now_iso(),
         )
     )
@@ -216,6 +240,11 @@ def test_risk_scoring_api_endpoint():
     score_res = client.post(f"/api/v1/risk/score/{inv_id}", json={"model_confidence": 0.88})
     assert score_res.status_code == 200
     body = score_res.json()
-    assert body["website_risk"]["score_percentage"] == 100.0
-    assert body["website_risk"]["risk_band"] == "CRITICAL"
+    assert body["scoring_version"] == "0.1.0-unconfigured"
+    assert body["website_risk"]["score_percentage"] is None
+    assert body["website_risk"]["risk_band"] == "UNCONFIGURED"
+    assert body["website_risk"]["coverage_percentage"] == 100.0
     assert body["website_risk"]["model_confidence"] == 0.88
+    assert body["website_risk"]["contributing_rules"][0]["weight"] is None
+    assert body["payment_risk"]["score_percentage"] is None
+    assert body["payment_risk"]["risk_band"] == "UNCONFIGURED"
