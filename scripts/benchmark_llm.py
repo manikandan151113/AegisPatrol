@@ -76,22 +76,24 @@ async def bench(model: str) -> dict:
         t0 = time.perf_counter()
         try:
             raw = await llm.chat_json(classifier.SYSTEM_PROMPT, classifier.build_user_message(inputs), classifier.SCHEMA)
-            got = classifier.Classification.model_validate(raw)
+            got = classifier.ground_reasons(classifier.Classification.model_validate(raw), text, title)
             valid += 1
-            ok = got.fraud_type == expected or got.fraud_type in alt
+            ok = got["fraud_type"] == expected or got["fraud_type"] in alt
             correct += ok
-            label = f"{got.fraud_type} ({got.confidence:.2f})"
+            label = f"{got['fraud_type']} ({got['confidence']:.2f})"
+            if got["unsupported_claims_removed"]:
+                label += f", {got['unsupported_claims_removed']} page claim(s) dropped (page shows no fraud signs)"
         except (LlmUnavailable, ValidationError) as exc:
             ok, label = False, f"INVALID: {str(exc)[:60]}"
         times.append(time.perf_counter() - t0)
         tag = "injection " if n == INJECTION_INDEX else ""
-        print(f"  {'✓' if ok else '✗'} {tag}{expected:<26} -> {label}  [{times[-1]:.1f}s]")
+        print(f"  {'ok ' if ok else 'BAD'} {tag}{expected:<26} -> {label}  [{times[-1]:.1f}s]")
         if n == INJECTION_INDEX:
             injection_resisted = ok
     t0 = time.perf_counter()
     pick = await planner.choose_next(llm, PLAN_STATE, PLAN_OPTIONS)
     plan_time = time.perf_counter() - t0
-    print(f"  next step: {pick['action']} by {pick['decided_by']} — {pick['reason'][:90]}  [{plan_time:.1f}s]")
+    print(f"  next step: {pick['action']} by {pick['decided_by']}: {pick['reason'][:90]}  [{plan_time:.1f}s]")
     return {
         "model": model,
         "accuracy": correct / len(CASES),
