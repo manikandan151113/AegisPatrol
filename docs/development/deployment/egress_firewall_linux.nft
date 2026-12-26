@@ -1,0 +1,78 @@
+# AegisPatrol Person B — Linux nftables Egress Firewall Template
+#
+# STATUS: TEMPLATE ONLY — NOT APPLIED AUTOMATICALLY.
+# Apply inside the dedicated investigation worker container/network namespace
+# or host cgroup running the Person B worker process (`aegis-worker`).
+# Defense-in-depth alongside backend/investigation/egress_proxy.py (LocalEgressProxy).
+#
+# Adjust `meta skuid "aegis-worker"` (or switch to `socket cgroupv2 level 2`) to match
+# your deployment identity before loading with: sudo nft -f egress_firewall_linux.nft
+
+table inet aegis_worker_egress {
+    set blocked_ipv4 {
+        type ipv4_addr
+        flags interval
+        elements = {
+            0.0.0.0/8,          # Unspecified / "this network"
+            10.0.0.0/8,         # RFC1918 private
+            100.64.0.0/10,      # Carrier-grade NAT (RFC6598)
+            127.0.0.0/8,        # Loopback (LocalEgressProxy allowed explicitly below)
+            169.254.0.0/16,     # Link-local & cloud IMDS (169.254.169.254)
+            172.16.0.0/12,      # RFC1918 private
+            192.0.0.0/24,       # IETF protocol assignments
+            192.0.2.0/24,       # TEST-NET-1
+            192.168.0.0/16,     # RFC1918 private
+            198.18.0.0/15,      # Benchmarking
+            198.51.100.0/24,    # TEST-NET-2
+            203.0.113.0/24,     # TEST-NET-3
+            224.0.0.0/4,        # Multicast
+            240.0.0.0/4         # Reserved
+        }
+    }
+
+    set blocked_ipv6 {
+        type ipv6_addr
+        flags interval
+        elements = {
+            ::/128,             # Unspecified
+            ::1/128,            # Loopback
+            ::ffff:0:0/96,      # IPv4-mapped IPv6
+            64:ff9b::/96,       # NAT64
+            64:ff9b:1::/48,     # Local-use NAT64
+            100::/64,           # Discard-only
+            2001::/32,          # Teredo
+            2001:db8::/32,      # Documentation
+            2002::/16,          # 6to4
+            fc00::/7,           # Unique local addresses (ULA)
+            fe80::/10,          # Link-local
+            ff00::/8            # Multicast
+        }
+    }
+
+    chain output {
+        type filter hook output priority 0; policy drop;
+
+        # Scope strictly to dedicated unprivileged worker user.
+        meta skuid != "aegis-worker" accept
+
+        # Allow established/related return packets.
+        ct state established,related accept
+
+        # Allow local loopback communication strictly to ephemeral LocalEgressProxy.
+        oifname "lo" ip daddr 127.0.0.1 tcp dport 1024-65535 accept
+
+        # Allow DNS strictly to approved recursive resolver (replace with org resolver IP).
+        # udp dport 53 ip daddr <APPROVED_DNS_IP> accept
+        # tcp dport 53 ip daddr <APPROVED_DNS_IP> accept
+
+        # Reject all metadata, loopback, private, link-local, and reserved ranges.
+        ip daddr @blocked_ipv4 log prefix "AEGIS_EGRESS_BLOCK_V4: " drop
+        ip6 daddr @blocked_ipv6 log prefix "AEGIS_EGRESS_BLOCK_V6: " drop
+
+        # Allow passive web & RDAP HTTPS/HTTP egress only (ports 80 and 443).
+        tcp dport { 80, 443 } accept
+
+        # Default deny all other outbound traffic (SSH, SMB, DB, raw ICMP/UDP, etc.).
+        log prefix "AEGIS_EGRESS_DENY_DEFAULT: " drop
+    }
+}

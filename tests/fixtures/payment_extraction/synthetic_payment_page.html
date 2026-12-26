@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Synthetic Payment Checkout</title>
+  <script>
+    var ignoredJsToken = "hiddenjs@okaxis";
+  </script>
+</head>
+<body>
+  <h1>Synthetic Checkout Portal</h1>
+  <p>Pay via UPI: <strong>demo@upi</strong> or <strong>merchant123@okaxis</strong></p>
+  <p>Support email: help@example.com (should NOT be treated as UPI)</p>
+  <p>Bank transfer: Account No: 123456789012, IFSC: TEST0001234</p>
+  <p>Customer phone: +91 9876543210 | Order ID: 987654321012</p>
+  <p>Accepted via Razorpay and Paytm gateway.</p>
+  <p>Crypto deposit address (ETH): 0x000000000000000000000000000000000000dEaD</p>
+  <a href="upi://pay?pa=sample.store@paytm&amp;pn=Sample%20Store&amp;am=499.00&amp;cu=INR">Pay with UPI</a>
+  <a href="/checkout/confirm">Proceed to Checkout</a>
+  <a href="javascript:alert(1)">Unsafe JS Link</a>
+  <a href="/about">About Us</a>
+  <form action="/billing/submit" method="POST">
+    <input type="text" name="upi_note" placeholder="Enter note" />
+    <input type="password" name="secret_pin" value="do_not_extract_me" />
+    <button type="submit">Pay Now</button>
+  </form>
+</body>
+</html>
