@@ -1,11 +1,11 @@
 # Person C — Integration, Orchestration and Dashboard
 
-Branch: `feature/person-c-platform` (local, not pushed). Built on `origin/main` with
-`origin/feature/intelligence-engine` (Person A, `da2ebe0`) and
-`origin/feature/investigation-engine` (Person B, `62048fc`) merged in for integration.
+Merged into `main` in pull request #3 (27 Dec 2026), together with Person A's engine (`0c013e0`) and
+Person B's (`62048fc`).
 
-No Person A or Person B file, shared contract (`project-context/`), CI workflow,
-`.gitignore`, `.env.example` or root `requirements.txt` was changed.
+Changes in Person B's area, awaiting their review: `infra_tls.py`, `infra_service.py`,
+`backend/investigation/requirements.txt` and `tests/integration/test_person_a_compatibility.py`. No shared
+contract (`project-context/`), CI workflow, `.env.example` or root `requirements.txt` was changed.
 
 ## Run it locally
 
@@ -41,7 +41,8 @@ browser talks to one origin.
 - Up to `MAX_TARGETS_PER_CASE` (default 3) sites are checked per run. A bare domain is skipped
   when a full URL on the same host is already being checked.
 - Already-checked indicators are reused (and their score reused) unless "check again" is chosen.
-- LangGraph only sequences deterministic steps. No language model makes any decision.
+- The local model, when on, can only pick a follow-up check from a list the code builds. It never sets a
+  score, escalates a case or decides a security check.
 - If LangGraph isn't installed, a built-in runner with identical routing is used, and the
   result says `"engine": "sequential"`. A test checks both engines route the same way.
 
@@ -238,6 +239,8 @@ acceptable, or agree a new extraction source value.
 | `LLM_ENABLED` | auto | `false` turns the model off even when a name is set |
 | `AGENT_MAX_STEPS` | `2` | Follow-up checks the agent may add per run (0–5) |
 | `AGENT_TIME_BUDGET_SECONDS` | `240` | No new follow-up after this (10–1800) |
+| `RISK_RULES_PROFILE` | `official` | `provisional` shows labelled, unapproved scores |
+| `TESSERACT_CMD` | auto | Path to `tesseract.exe`, if it isn't in the default folder |
 
 Existing ones used: `EVIDENCE_STORAGE_DIR`, `INVESTIGATION_TIMEOUT_SECONDS`, `MAX_REDIRECTS`,
 `ALLOWED_ORIGINS`, `DATABASE_URL`. These should be added to `.env.example` after team review.
