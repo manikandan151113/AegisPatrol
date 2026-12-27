@@ -1,0 +1,5 @@
+acknowledgement_no,incident_summary,suspect_details,reported_at
+SYN-DEMO-0001,"SYNTHETIC: Caller posing as bank KYC desk sent link https://example.com/kyc-update and asked the victim to pay Rs 4999 to demo.fraud@upi.","Suspect mobile 9876543210",2026-12-20T10:15:00Z
+SYN-DEMO-0002,"SYNTHETIC: Fake electricity-bill disconnection notice pointing to https://example.org/pay-bill, payment requested to bill.desk@upi.","Suspect UPI bill.desk@upi",2026-12-21T08:30:00Z
+SYN-DEMO-0003,"SYNTHETIC: Second victim reports the same KYC link https://example.com/kyc-update and the same handle demo.fraud@upi.","Suspect mobile 9876543210",2026-12-22T14:05:00Z
+SYN-DEMO-0004,"SYNTHETIC: Message linked to http://127.0.0.1:8000/admin claiming to be a bank portal. Used to show the private-address block.","",2026-12-23T09:00:00Z

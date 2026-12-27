@@ -1,0 +1,35 @@
+{
+  "schema_version": "1.0",
+  "slots": [
+    {
+      "slot_id": "PAYMENT_SLOT_01",
+      "official_criterion_id": "SYNTH_TEST_CRIT_01",
+      "criterion_name": "Synthetic Test Criterion Only",
+      "criterion_description": "Synthetic test-only configuration — NOT an official NCRP red-flag rule.",
+      "category": "synthetic_test",
+      "authority_reference": "SYNTHETIC-TEST-AUTH-DOC-001",
+      "specification_version": "0.0.1-test",
+      "approval_reference": "TEST-APPROVAL-001",
+      "approved_by": "test-harness-role",
+      "approved_at": "2026-12-26T00:00:00Z",
+      "evaluator_key": "synthetic_upi_present",
+      "enabled": true,
+      "evidence_requirements": ["html_snapshot"],
+      "related_indicator_types": ["upi_id"]
+    },
+    {
+      "slot_id": "PAYMENT_SLOT_02",
+      "official_criterion_id": "SYNTH_TEST_CRIT_02",
+      "criterion_name": "Synthetic Disabled Criterion",
+      "criterion_description": "Synthetic disabled test configuration.",
+      "category": "synthetic_test",
+      "authority_reference": "SYNTHETIC-TEST-AUTH-DOC-001",
+      "specification_version": "0.0.1-test",
+      "approval_reference": "TEST-APPROVAL-002",
+      "approved_by": "test-harness-role",
+      "approved_at": "2026-12-26T00:00:00Z",
+      "evaluator_key": "synthetic_upi_present",
+      "enabled": false
+    }
+  ]
+}

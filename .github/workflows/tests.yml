@@ -13,8 +13,8 @@ on:
       - integration/mainline
 
 jobs:
-  backend-checks:
-    name: Backend Tests
+  backend-linux-checks:
+    name: Backend Tests (Linux + Real OCR + Symlinks)
     runs-on: ubuntu-latest
 
     steps:
@@ -24,27 +24,72 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.13"
+
+      - name: Install Tesseract OCR for real OCR smoke testing
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr
+          tesseract --version
+          tesseract --list-langs
 
       - name: Install backend dependencies if requirements exist
         id: deps
         run: |
+          installed=false
+          if [ -f "backend/requirements.txt" ] || [ -f "requirements.txt" ] || [ -f "backend/investigation/requirements.txt" ]; then
+            python -m pip install --upgrade pip
+          fi
           if [ -f "backend/requirements.txt" ]; then
             echo "Found backend/requirements.txt — installing dependencies..."
-            python -m pip install --upgrade pip
             pip install -r backend/requirements.txt
-            echo "installed=true" >> "$GITHUB_OUTPUT"
-          elif [ -f "requirements.txt" ]; then
+            installed=true
+          fi
+          if [ -f "requirements.txt" ]; then
             echo "Found requirements.txt — installing dependencies..."
-            python -m pip install --upgrade pip
             pip install -r requirements.txt
-            echo "installed=true" >> "$GITHUB_OUTPUT"
-          else
+            installed=true
+          fi
+          if [ -f "backend/investigation/requirements.txt" ]; then
+            echo "Found backend/investigation/requirements.txt — installing Person B dependencies..."
+            pip install -r backend/investigation/requirements.txt
+            installed=true
+          fi
+          if [ "$installed" = "false" ]; then
             echo "::notice::No requirements.txt found yet — skipping backend dependency installation."
-            echo "installed=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "installed=$installed" >> "$GITHUB_OUTPUT"
+
+      - name: Install Playwright Chromium browser
+        if: steps.deps.outputs.installed == 'true'
+        run: |
+          if python -c "import playwright" >/dev/null 2>&1; then
+            echo "Installing Playwright Chromium and Ubuntu system dependencies..."
+            python -m playwright install --with-deps chromium
+            python -c "
+          import os
+          from playwright._impl._driver import compute_driver_executable
+          from playwright.sync_api import sync_playwright
+          node_path, _ = compute_driver_executable()
+          assert os.path.isfile(node_path) and os.access(node_path, os.X_OK), f'node not executable: {node_path}'
+          with sync_playwright() as p:
+              exe = p.chromium.executable_path
+              assert os.path.isfile(exe), f'chromium missing: {exe}'
+              browser = p.chromium.launch(headless=True)
+              print('Playwright Chromium launch OK:', browser.version)
+              browser.close()
+          "
+          else
+            echo "::notice::Playwright not installed — skipping Chromium installation."
           fi
 
-      - name: Run available Python tests
+      - name: Verify dependency integrity
+        if: steps.deps.outputs.installed == 'true'
+        run: python -m pip check
+
+      - name: Run full Python test suite (Linux POSIX + Real OCR)
+        env:
+          PYTHONPATH: .
         run: |
           TEST_FILES=$(find tests -type f \( -name "test_*.py" -o -name "*_test.py" \) 2>/dev/null || true)
           if [ -z "$TEST_FILES" ]; then
@@ -57,7 +102,65 @@ jobs:
             python -m pip install pytest
           fi
 
-          python -m pytest -v
+          # Runs all B1-B2 + Stage 1-8 suites including native POSIX symlink tests and real Tesseract OCR.
+          python -m pytest tests/ -v -rs --junitxml=pytest-linux.xml
+
+      - name: Upload Linux test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-linux-report
+          path: pytest-linux.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+  backend-windows-checks:
+    name: Backend Tests (Windows)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install backend dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Test-Path "backend/requirements.txt") { pip install -r backend/requirements.txt; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+          if (Test-Path "requirements.txt") { pip install -r requirements.txt; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+          if (Test-Path "backend/investigation/requirements.txt") { pip install -r backend/investigation/requirements.txt; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+          python -m pip check
+
+      - name: Install Playwright Chromium browser
+        shell: pwsh
+        run: |
+          python -c "import playwright" 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            python -m playwright install chromium
+          }
+
+      - name: Run full Python test suite (Windows)
+        shell: pwsh
+        env:
+          PYTHONPATH: .
+        run: |
+          # Note: 4 POSIX symlink tests skip on unprivileged Windows; Tesseract smoke test skips unless installed.
+          python -m pytest tests/ -v -rs --junitxml=pytest-windows.xml
+
+      - name: Upload Windows test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-windows-report
+          path: pytest-windows.xml
+          if-no-files-found: ignore
+          retention-days: 14
 
   frontend-checks:
     name: Frontend Build & Type Checks
