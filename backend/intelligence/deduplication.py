@@ -1,10 +1,10 @@
 import json
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Sequence
 from sqlalchemy.orm import Session
 from backend.database.models import Indicator, Complaint, DomainRecord, generate_uuid, utc_now_iso
 from backend.database.repositories import AuditLogRepository
 from backend.intelligence.extraction import DeterministicExtractor
-from backend.intelligence.normalization import detect_lookalike_domains
+from backend.intelligence.normalization import detect_lookalike_domains, domain_variation_type
 
 class IndicatorPipeline:
     def __init__(self, db: Session):
@@ -22,7 +22,10 @@ class IndicatorPipeline:
                 unique_items.append(item)
         return unique_items
 
-    def extract_and_store_for_complaint(self, complaint: Complaint) -> Dict[str, Any]:
+    def extract_and_store_for_complaint(
+        self, complaint: Complaint, suggested: Sequence[Dict[str, Any]] = ()
+    ) -> Dict[str, Any]:
+        """`suggested` items (from the local model) are added last, so a rule-based match always wins."""
         raw_extracted: List[Dict[str, Any]] = []
 
         # Extract from incident_summary
@@ -46,6 +49,7 @@ class IndicatorPipeline:
         except json.JSONDecodeError:
             pass
 
+        raw_extracted.extend(suggested)
         unique_items = self.deduplicate_in_memory(raw_extracted)
 
         existing_domains = [
@@ -74,7 +78,8 @@ class IndicatorPipeline:
                 leads = detect_lookalike_domains(item["normalized_value"], existing_domains)
                 if leads:
                     metadata["similarity_leads"] = [
-                        {"domain": dom, "similarity": score, "match_type": "similarity_lead"}
+                        {"domain": dom, "similarity": score, "match_type": "similarity_lead",
+                         "variation": domain_variation_type(item["normalized_value"], dom)}
                         for dom, score in leads
                     ]
 

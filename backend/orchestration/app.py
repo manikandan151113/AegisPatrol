@@ -13,9 +13,10 @@ Composition, with zero edits to Person A or Person B files:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -30,6 +31,8 @@ from backend.database.models import utc_now_iso
 from backend.investigation.api_adapter import build_investigation_router
 from backend.orchestration.auth_routes import PUBLIC_PATHS
 from backend.orchestration.auth_routes import router as auth_router
+from backend.orchestration.monitoring import run_forever
+from backend.orchestration.officer_routes import router as officer_router
 from backend.orchestration.routes import router as orchestration_router
 from backend.orchestration.services import OrchestrationServices, build_services
 from backend.orchestration.settings import load_settings
@@ -60,7 +63,14 @@ def create_app(services: OrchestrationServices | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         init_db()
-        yield
+        task = asyncio.create_task(run_forever(services)) if settings.monitoring_enabled else None
+        try:
+            yield
+        finally:
+            if task is not None:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
 
     app = FastAPI(
         title="AegisPatrol",
@@ -126,6 +136,7 @@ def create_app(services: OrchestrationServices | None = None) -> FastAPI:
         allow_origins=list(settings.allowed_origins),
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type", "Authorization"],
+        expose_headers=["Content-Disposition"],
         allow_credentials=False,
     )
 
@@ -133,6 +144,7 @@ def create_app(services: OrchestrationServices | None = None) -> FastAPI:
         app.include_router(r, prefix=API_PREFIX)
     app.include_router(build_investigation_router(services.controller), prefix=API_PREFIX)
     app.include_router(orchestration_router, prefix=API_PREFIX)
+    app.include_router(officer_router, prefix=API_PREFIX)
     app.include_router(auth_router, prefix=API_PREFIX)
     app.add_api_route(f"{API_PREFIX}/health", core.health_check, methods=["GET"], tags=["Health"])
     return app

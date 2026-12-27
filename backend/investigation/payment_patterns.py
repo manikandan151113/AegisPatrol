@@ -20,7 +20,7 @@ CRYPTO_CONTEXT_WINDOW_CHARS = 80
 UPI_ID_PATTERN = re.compile(
     r"(?<![A-Za-z0-9._%+-])"
     r"([A-Za-z0-9][A-Za-z0-9._-]{1,63}@[A-Za-z][A-Za-z0-9]{1,31})"
-    r"(?![A-Za-z0-9._-])"
+    r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9])"  # a full stop may end the sentence; ".com" makes it an email
 )
 
 KNOWN_UPI_HANDLES: frozenset[str] = frozenset(

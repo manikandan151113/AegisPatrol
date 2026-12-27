@@ -65,8 +65,8 @@ browser talks to one origin.
 
 ## Test results (local, Windows, Python 3.12)
 
-- Full suite, 27 Dec 2026, with Tesseract: **441 passed, 4 skipped** (symlink tests need Windows admin rights).
-- Dashboard: `npm test` runs **27 Vitest tests** (review form, defanging, sign-in session).
+- Full suite, 27 Dec 2026, with Tesseract: **511 passed, 6 skipped**.
+- Dashboard: `npm test` runs **31 Vitest tests**.
 - Same Person C tests with LangGraph blocked (simulating current CI): all pass.
 - Frontend: `npm run typecheck` and `npm run build` pass.
 - Manually exercised in a browser: upload → process → passive check of `example.com` → score →
@@ -138,18 +138,17 @@ orchestration path always uses real indicators, but the direct endpoint should c
 ## Provisional risk scores
 
 Set `RISK_RULES_PROFILE=provisional` in `.env` to show scores before the official rules are
-approved. Default is `official` (no score). `backend/orchestration/provisional_rules.py` holds the rules.
-Website rules use the team's earlier placeholder weights and the conditions in
-`PROPOSAL_FINDINGS_TO_CRITERIA.md`.
+approved. Default is `official` (no score). The rules are in `config/risk_rules.json`; the tests behind them
+are in `backend/orchestration/criteria.py` and `provisional_rules.py`. See
+[HACKATHON_REQUIREMENTS.md](./HACKATHON_REQUIREMENTS.md).
 
-- Results are marked `PROVISIONAL` in the API and dashboard, with their own scoring version.
+- Results are marked `PROVISIONAL` in the API and dashboard. Editing the rules file changes the scoring version,
+  so reused checks are scored again.
 - Official rules in Person A's catalogue replace them automatically.
-- Four of six website criteria can be checked today. Brand impersonation needs an approved brand list; hidden
-  registrant isn't collected yet. Both are `NOT_ASSESSABLE`.
-- Payment rules are ours, with their own `PROV_PAY_*` codes. They are **not** the official 16 flags, which
-  `10_PAYMENT_RED_FLAGS.md` says must not be invented. Three rest on public guidance (RBI's
+- The 16 `PAY_*` flags use the names in the requirement document. Their weights and tests are ours, not official.
+  Four extra `PROV_PAY_*` rules rest on public guidance (RBI's
   [BE(A)WARE booklet](https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=53372), NPCI's
-  [UPI Safety Shield](https://npci.org.in/what-we-do/upi/upi-safety-shield)); three are team heuristics. Weights are ours.
+  [UPI Safety Shield](https://npci.org.in/what-we-do/upi/upi-safety-shield)) or team judgement.
 - Known limits: text rules read English page text only, not text inside images. Genuine checkout pages also
   ask for a CVV or OTP, so an officer must judge that flag.
 
@@ -199,9 +198,10 @@ cases, RTX 5050 laptop 8 GB):
 Known misses for `qwen2.5:7b`: a fake traffic-fine page came back as phishing rather than government
 impersonation (the complaint label got it right).
 
-**Not built yet:** LLM-assisted indicator extraction (`use_llm_assist`, Person A's area; the shared
-client `backend/orchestration/llm.py` is ready for it) and "check related infrastructure" as an agent
-action.
+**Indicator suggestions:** `backend/orchestration/llm_extraction.py` suggests indicators from obfuscated text. Sites
+suggested this way are not visited until an officer adds the full address.
+
+**Not built yet:** "check related infrastructure" as an agent action.
 
 **Team note:** a redirect follow-up creates an `Indicator` with `extraction_source`
 `deterministic_parser` and `metadata.derivation = "redirect_chain"`. Person A should confirm this is
@@ -240,6 +240,8 @@ acceptable, or agree a new extraction source value.
 | `AGENT_MAX_STEPS` | `2` | Follow-up checks the agent may add per run (0–5) |
 | `AGENT_TIME_BUDGET_SECONDS` | `240` | No new follow-up after this (10–1800) |
 | `RISK_RULES_PROFILE` | `official` | `provisional` shows labelled, unapproved scores |
+| `RISK_RULES_FILE` | `config/risk_rules.json` | A different scoring rules file |
+| `MONITORING_ENABLED` | `true` | Scheduled repeat checks of monitored sites |
 | `TESSERACT_CMD` | auto | Path to `tesseract.exe`, if it isn't in the default folder |
 
 Existing ones used: `EVIDENCE_STORAGE_DIR`, `INVESTIGATION_TIMEOUT_SECONDS`, `MAX_REDIRECTS`,

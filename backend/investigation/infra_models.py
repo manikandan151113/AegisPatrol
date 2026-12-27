@@ -137,6 +137,8 @@ class RdapRecord(BaseModel):
     nameservers: list[str] = Field(default_factory=list, max_length=32)
     statuses: list[str] = Field(default_factory=list, max_length=32)
     registrant_summary: str | None = Field(default=None, max_length=256)
+    # Role mailboxes published for abuse reports. Never a registrant's personal address.
+    abuse_contacts: list[str] = Field(default_factory=list, max_length=5)
     registry: str | None = Field(default=None, max_length=128)
     rdap_source_url: str | None = Field(default=None, max_length=512)
     queried_at: datetime = Field(default_factory=utc_now)

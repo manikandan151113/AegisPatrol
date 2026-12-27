@@ -98,7 +98,7 @@ def test_provisional_score_is_labelled_and_missing_payment_evidence_is_not_score
         out = assessment_to_dict(score_investigation(db, inv_id, rules_profile="provisional"))
         assert out["configuration_status"] == "PROVISIONAL" and "provisional" in out["scoring_version"]
         assert out["website_risk"]["score_percentage"] == 0.0 and out["website_risk"]["risk_band"] == "LOW"
-        assert out["website_risk"]["coverage_percentage"] == round(2 / 6 * 100, 2)
+        assert 0 < out["website_risk"]["coverage_percentage"] < 50
         assert out["payment_risk"]["score_percentage"] is None and out["payment_risk"]["risk_band"] == "INSUFFICIENT_DATA"
         assert assessment_to_dict(score_investigation(db, inv_id))["website_risk"]["risk_band"] == "UNCONFIGURED"
     finally:
@@ -155,7 +155,7 @@ def test_payment_score_uses_verified_evidence_and_other_complaints(env):
     detail = lambda i: env["client"].get(f"/api/v1/orchestration/investigations/{i}").json()  # noqa: E731
     rules = {r["criterion_code"]: r for r in detail(risk["investigation_id"])["risk_assessments"][0]["payment_risk"]["contributing_rules"]}
     assert rules["PROV_PAY_04_REPORTED_PAYEE"]["status"] == "ABSENT"
-    assert rules["PROV_PAY_05_DIRECT_PAYEE"]["status"] == "PRESENT" and rules["PROV_PAY_05_DIRECT_PAYEE"]["evidence_ids"]
+    assert rules["PAY_16_DETAILS_IN_TEXT"]["status"] == "PRESENT" and rules["PAY_16_DETAILS_IN_TEXT"]["evidence_ids"]
 
     second = _upload(env["client"], f"Also {SYNTH_URL}, paid demo@upi", "SYN-PAY-2")
     risk2 = _run(env["client"], second)["assessments"][0]

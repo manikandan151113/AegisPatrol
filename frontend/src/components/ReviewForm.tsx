@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, currentOfficer } from "../services/api";
+import { readOfficer, rememberOfficer } from "./officer";
 import type { Decision, RiskAssessment } from "../types/api";
 
 const DECISIONS: { value: Decision; label: string; help: string }[] = [
@@ -8,16 +9,6 @@ const DECISIONS: { value: Decision; label: string; help: string }[] = [
   { value: "DISMISS", label: "Dismiss", help: "No further action on this target." },
   { value: "APPROVE_ESCALATION", label: "Approve escalation", help: "Escalate this case. Official action needs the box below." },
 ];
-
-const OFFICER_KEY = "aegispatrol.officerId";
-
-function readOfficer(): string {
-  try {
-    return localStorage.getItem(OFFICER_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
 
 export function ReviewForm({
   investigationId,
@@ -29,7 +20,7 @@ export function ReviewForm({
   onSubmitted: () => void;
 }) {
   const signedIn = currentOfficer();
-  const [officer, setOfficer] = useState(() => signedIn ?? readOfficer());
+  const [officer, setOfficer] = useState(readOfficer);
   const [decision, setDecision] = useState<Decision>("REQUEST_MORE_EVIDENCE");
   const [rationale, setRationale] = useState("");
   const [official, setOfficial] = useState(false);
@@ -45,11 +36,7 @@ export function ReviewForm({
     setBusy(true);
     setError(null);
     try {
-      try {
-        if (!signedIn) localStorage.setItem(OFFICER_KEY, officer.trim());
-      } catch {
-        /* storage unavailable: officer ID is just not remembered */
-      }
+      rememberOfficer(officer);
       await api.submitReview({
         investigation_id: investigationId,
         risk_assessment_id: assessment.risk_assessment_id,

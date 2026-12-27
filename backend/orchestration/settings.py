@@ -79,8 +79,11 @@ class OrchestrationSettings:
     )
 
     # "official" (default): score only with Person A's approved catalogue; no score until it is filled in.
-    # "provisional": use provisional_rules.py for website risk meanwhile, labelled provisional.
+    # "provisional": score with config/risk_rules.json meanwhile, labelled provisional.
     risk_rules_profile: str = field(default_factory=_risk_rules_profile)
+
+    # Repeat checks of sites an officer chose to monitor (see monitoring.py).
+    monitoring_enabled: bool = field(default_factory=lambda: _bool_env("MONITORING_ENABLED", True))
 
     # Agentic follow-up steps (see planner.py): hard limits the model cannot change.
     agent_max_steps: int = field(default_factory=lambda: _int_env("AGENT_MAX_STEPS", 2, minimum=0, maximum=5))

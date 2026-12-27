@@ -1,0 +1,31 @@
+{
+  "about": "Wording for DRAFT notices. The 'laws' lines are suggestions for a legal officer to confirm, not legal advice. A category without a template can't produce a notice.",
+  "common_checks": [
+    "The notice is authorised by an officer of the rank required by rule 3(1)(d) of the IT Rules, 2021 (as amended in October 2025: for police, not below Deputy Inspector General and specially authorised).",
+    "The legal basis and the unlawful act are stated correctly.",
+    "Each URL in section 1 is exact and still shows the reported content.",
+    "The recipient really hosts the content. The network owner found may only be a proxy or CDN in front of it.",
+    "The compliance period matches the rules in force on the date of issue."
+  ],
+  "templates": {
+    "PHISHING": { "act": "collecting personal or financial details by deception", "laws": ["Information Technology Act, 2000, sections 66C and 66D"] },
+    "FAKE_WEBSITE": { "act": "deceiving visitors about who runs the website", "laws": ["Information Technology Act, 2000, section 66D"] },
+    "IMPERSONATION": { "act": "posing as another person or organisation", "laws": ["Information Technology Act, 2000, section 66D", "Bharatiya Nyaya Sanhita, 2023, section 319"] },
+    "FAKE_GOVERNMENT": { "act": "posing as a government service", "laws": ["Information Technology Act, 2000, section 66D", "Bharatiya Nyaya Sanhita, 2023, section 319"] },
+    "FAKE_BANKING": { "act": "posing as a bank or financial institution", "laws": ["Information Technology Act, 2000, sections 66C and 66D", "Bharatiya Nyaya Sanhita, 2023, sections 318 and 319"] },
+    "FAKE_INVESTMENT": { "act": "inducing people to pay into a fraudulent investment", "laws": ["Information Technology Act, 2000, section 66D", "Bharatiya Nyaya Sanhita, 2023, section 318"] },
+    "FAKE_LOAN": { "act": "inducing people to pay for or share data with a fraudulent loan service", "laws": ["Information Technology Act, 2000, section 66D", "Bharatiya Nyaya Sanhita, 2023, section 318"] },
+    "FAKE_JOB": { "act": "inducing people to pay for fraudulent jobs or tasks", "laws": ["Information Technology Act, 2000, section 66D", "Bharatiya Nyaya Sanhita, 2023, section 318"] },
+    "FAKE_SHOPPING": { "act": "taking payment for goods through a fraudulent shop", "laws": ["Information Technology Act, 2000, section 66D", "Bharatiya Nyaya Sanhita, 2023, section 318"] },
+    "FAKE_SUPPORT": { "act": "posing as a company's customer support", "laws": ["Information Technology Act, 2000, section 66D", "Bharatiya Nyaya Sanhita, 2023, section 319"] },
+    "FAKE_SERVICE_PROVIDER": { "act": "posing as a genuine service provider", "laws": ["Information Technology Act, 2000, section 66D"] },
+    "FAKE_SOCIAL_LOGIN": { "act": "collecting account passwords through a fake sign-in page", "laws": ["Information Technology Act, 2000, sections 66C and 66D"] },
+    "MALWARE": { "act": "distributing malicious software", "laws": ["Information Technology Act, 2000, sections 43 and 66"] },
+    "SCAM_LANDING": { "act": "inducing people to pay through a fraudulent scheme", "laws": ["Information Technology Act, 2000, section 66D", "Bharatiya Nyaya Sanhita, 2023, section 318"] },
+    "GAMBLING": { "act": "offering betting or gambling that is prohibited by law", "laws": ["[Applicable state gaming law or central online gaming law]"] },
+    "ILLEGAL_CONTENT": { "act": "hosting unlawful content", "laws": ["[Provision that applies to the content]"] },
+    "FRAUDULENT_PAYMENT": { "act": "collecting payments by deception", "laws": ["Information Technology Act, 2000, section 66D", "Bharatiya Nyaya Sanhita, 2023, section 318"] },
+    "CRYPTO_SCAM": { "act": "inducing people to send virtual assets by deception", "laws": ["Information Technology Act, 2000, section 66D", "Bharatiya Nyaya Sanhita, 2023, section 318"] },
+    "OTHER_FRAUD": { "act": "deceiving people online for gain", "laws": ["Information Technology Act, 2000, section 66D"] }
+  }
+}

@@ -8,6 +8,7 @@ from backend.investigation.models import (
     EvidenceMetadata,
     FindingStatus,
     InvestigationError,
+    WebsiteAccessState,
     WebsiteFinding,
     WebsiteSnapshot,
 )
@@ -24,6 +25,24 @@ def analyze_website_snapshot(
     """Convert passive website snapshot into structured WebsiteFinding records."""
     evidence_ids = [item.evidence_id for item in evidence]
     findings: list[WebsiteFinding] = []
+
+    # 0. Whether the page itself could be read. Scoring needs this: a missing page is not a safe page.
+    readable = snapshot.access_state in (WebsiteAccessState.ACCESSIBLE, WebsiteAccessState.PARTIAL_COLLECTION)
+    findings.append(
+        WebsiteFinding(
+            investigation_id=investigation_id,
+            criterion_code="WEB_PAGE_ACCESS",
+            title="Page Could Be Opened",
+            status=FindingStatus.PRESENT if readable else FindingStatus.ABSENT,
+            severity_hint="low",
+            evidence_ids=evidence_ids,
+            details={
+                "access_state": snapshot.access_state.value,
+                "http_status": snapshot.http_status,
+                "final_url": snapshot.final_url,
+            },
+        )
+    )
 
     # 1. Page title presence
     if snapshot.page_title:

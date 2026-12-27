@@ -15,8 +15,8 @@ Person A's catalogues and band thresholds are empty until the official rules are
 so results are `UNCONFIGURED` with no percentage. They are read on every call: once rules
 are supplied there, percentages work here without further changes.
 
-Until then, RISK_RULES_PROFILE=provisional scores both risks with `provisional_rules.py`.
-Those results are marked PROVISIONAL everywhere.
+Until then, RISK_RULES_PROFILE=provisional scores both risks with `config/risk_rules.json`.
+Those results are marked PROVISIONAL everywhere until the file records who approved it.
 """
 
 from __future__ import annotations
@@ -26,24 +26,27 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from backend.database.models import Complaint, Evidence, Finding, Indicator, Investigation, RiskAssessment, generate_uuid, utc_now_iso
+from backend.database.models import Complaint, Finding, Indicator, Investigation, RiskAssessment, generate_uuid, utc_now_iso
 from backend.database.repositories import AuditLogRepository
 from backend.evidence import EvidenceStore
 from backend.intelligence import risk_engine
 from backend.intelligence.risk_engine import (
+    RISK_BAND_INSUFFICIENT_DATA,
     RISK_BAND_UNCONFIGURED,
     SCORING_VERSION,
     InvalidFindingError,
+    _determine_risk_band,
     calculate_payment_risk,
     calculate_website_risk,
 )
 from backend.investigation.person_a_adapter import filter_scorable_findings
 from backend.orchestration import provisional_rules
-from backend.orchestration.classifier import html_to_text
-from backend.orchestration.evidence import verify_evidence_row
+from backend.orchestration.criteria import as_findings, payment_flags, phrase_flags, website_flags
+from backend.orchestration.facts import host_of, load_facts, record_observation, summary
+from backend.orchestration.intel import blacklisted_names, earlier_observation, related_sites, site_intelligence
+from backend.orchestration.rules_config import RulesConfig, RulesConfigError, load_rules
 
 ORCHESTRATION_SCORING_VERSION = f"{SCORING_VERSION}+orch-approved-only.1"
-PROVISIONAL_SCORING_VERSION = f"{provisional_rules.PROVISIONAL_VERSION}+orch.1"
 SCORABLE_INVESTIGATION_STATUSES = frozenset({"COMPLETED", "PARTIAL"})
 
 
@@ -61,7 +64,14 @@ def uses_provisional_rules(profile: str) -> bool:
 
 
 def scoring_version(profile: str) -> str:
-    return PROVISIONAL_SCORING_VERSION if uses_provisional_rules(profile) else ORCHESTRATION_SCORING_VERSION
+    """Changes whenever the rules file does, so a reused check is scored again with the new rules."""
+    if not uses_provisional_rules(profile):
+        return ORCHESTRATION_SCORING_VERSION
+    try:
+        rules = load_rules()
+    except RulesConfigError:
+        return "rules-file-invalid"  # scoring itself then reports what is wrong with the file
+    return f"rules-{rules.version}-{rules.fingerprint}+{rules.approval.status.lower()}"
 
 
 def _finding_to_dict(f: Finding) -> dict[str, Any]:
@@ -84,29 +94,28 @@ def _finding_to_dict(f: Finding) -> dict[str, Any]:
     }
 
 
-def _verified_bytes(db: Session, store: EvidenceStore | None, inv_id: str, kind: str) -> tuple[bytes | None, str | None]:
-    """Content of one evidence file, only if it still matches its recorded hash."""
-    row = db.query(Evidence).filter(Evidence.investigation_id == inv_id, Evidence.artifact_type == kind).first()
-    if store is None or row is None or verify_evidence_row(store, row)["status"] != "VERIFIED":
-        return None, None
-    return store.read_bytes_safe(row.storage_path), row.id
+def _configured_criteria(
+    db: Session, store: EvidenceStore | None, inv: Investigation, findings: list[Finding], rules: RulesConfig
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Website and payment results for every rule in config/risk_rules.json."""
+    facts = load_facts(db, store, inv)
+    observed = [_finding_to_dict(f) for f in findings if f.category in ("website", "infrastructure")]
+    base = {c["criterion_code"]: c for c in provisional_rules.derive_website_criteria(observed, inv.target_url, inv.started_at)}
+    if (facts.findings.get("WEB_CAPTCHA_GATE") or {}).get("status") == "PRESENT":
+        facts.readable = False  # the text belongs to the challenge page, not the site
+    own = db.query(Indicator.complaint_id).filter(Indicator.id == inv.indicator_id).scalar()
+    now = record_observation(db, facts, rules.gateways) if store is not None else summary(facts, rules.gateways)
+    earlier = earlier_observation(db, inv.id)
+    website, payment = rules.catalogue("website"), rules.catalogue("payment")
+    web_flags = website_flags(
+        facts, base, rules, site_intelligence(db, host_of(inv.target_url), host_of(facts.final_url), exclude_complaint=own),
+        related_sites(db, inv.id), earlier, now, blacklisted_names(db, facts.target_domain),
+    ) | phrase_flags(facts, rules, "website")
+    results = {c["criterion_code"]: c for c in as_findings(web_flags, website)}
+    web = [{**c, "title": website[code]["title"]} for code, c in {**base, **results}.items() if code in website]
 
-
-def _provisional_payment_criteria(
-    db: Session, store: EvidenceStore | None, inv: Investigation, gated: bool
-) -> list[dict[str, Any]]:
-    html, html_id = (None, None) if gated else _verified_bytes(db, store, inv.id, "html_snapshot")
-    raw, raw_id = _verified_bytes(db, store, inv.id, "payment_analysis_json")
-    indicators = None
-    if raw is not None:
-        try:
-            indicators = list(json.loads(raw)["indicators"])
-        except (ValueError, KeyError, TypeError):
-            indicators, raw_id = None, None
-    others = 0
-    upis = provisional_rules.upi_ids(indicators or [])
+    upis, others = facts.payees("upi_id"), 0
     if upis:
-        own = db.query(Indicator.complaint_id).filter(Indicator.id == inv.indicator_id).scalar()
         others = (
             db.query(Indicator.complaint_id)
             .join(Complaint, Complaint.id == Indicator.complaint_id)
@@ -114,8 +123,45 @@ def _provisional_payment_criteria(
             .distinct()
             .count()
         )
-    text = html_to_text(html) if html is not None else None
-    return provisional_rules.derive_payment_criteria(text, html_id, indicators, raw_id, others)
+    text = None if facts.readable is False else facts.text
+    basic = provisional_rules.derive_payment_criteria(text, facts.text_evidence_id, facts.payment, facts.payment_evidence_id, others)
+    pay_flags = payment_flags(facts, rules, earlier) | phrase_flags(facts, rules, "payment")
+    pay = as_findings(pay_flags, payment) + [
+        {**c, "title": payment[c["criterion_code"]]["title"]} for c in basic if c["criterion_code"] in payment
+    ]
+    return web, pay
+
+
+def overall_risk(web: dict[str, Any], pay: dict[str, Any], rules: RulesConfig) -> dict[str, Any]:
+    """Website and payment scores combined by the configured shares. A part with no score is left out."""
+    parts = [(r["score_percentage"], share) for r, share in
+             ((web, rules.overall.website_share), (pay, rules.overall.payment_share)) if r["score_percentage"] is not None]
+    listed = web["contributing_rules"] + pay["contributing_rules"]
+    flags = sum(1 for r in listed if r["status"] == "PRESENT")
+    score = round(sum(s * w for s, w in parts) / sum(w for _, w in parts), 2) if parts else None
+    return {
+        "score_percentage": score,
+        "risk_level": _determine_risk_band(score, len(listed), rules.thresholds),
+        "red_flag_count": flags,
+        "applicable_criteria_count": len(listed),
+        "red_flag_percentage": round(flags / len(listed) * 100, 2) if parts and listed else None,
+    }
+
+
+def page_access(findings: list[Finding]) -> dict[str, Any] | None:
+    """Whether the page could be read. None for checks made before this was recorded."""
+    row = next((f for f in findings if f.criterion_code == "WEB_PAGE_ACCESS"), None)
+    if row is None:
+        return None
+    details = _finding_to_dict(row)["details"] or {}
+    return {"readable": row.status == "PRESENT", "state": details.get("access_state"), "http_status": details.get("http_status")}
+
+
+def withhold_unseen(risk: dict[str, Any], access: dict[str, Any] | None) -> dict[str, Any]:
+    """A page nobody could read is never called low risk. A higher score from other evidence still counts."""
+    if access is None or access["readable"] or risk["risk_band"] != "LOW":
+        return risk
+    return {**risk, "score_percentage": None, "risk_band": RISK_BAND_INSUFFICIENT_DATA}
 
 
 def split_findings(findings: list[Finding]) -> dict[str, Any]:
@@ -163,26 +209,25 @@ def score_investigation(
 
     findings = db.query(Finding).filter(Finding.investigation_id == investigation_id).all()
     parts = split_findings(findings)
+    access = page_access(findings)
     provisional = uses_provisional_rules(rules_profile)
-    version = scoring_version(rules_profile)
+    try:
+        rules = load_rules() if provisional else None
+        version = scoring_version(rules_profile)
+    except RulesConfigError as exc:
+        raise ScoringConflict(str(exc)) from exc
+    approved = rules is not None and rules.approval.status == "APPROVED"
     try:
         if provisional:
-            observed = [_finding_to_dict(f) for f in findings if f.category in ("website", "infrastructure")]
-            criteria = provisional_rules.derive_website_criteria(observed, inv.target_url, inv.started_at)
-            web = calculate_website_risk(
-                criteria, catalogue=provisional_rules.WEBSITE_RULES, band_thresholds=provisional_rules.BAND_THRESHOLDS
-            )
-            gated = any(f["criterion_code"] == "WEB_CAPTCHA_GATE" and f["status"] == "PRESENT" for f in observed)
-            pay = calculate_payment_risk(
-                _provisional_payment_criteria(db, evidence_store, inv, gated),
-                catalogue=provisional_rules.PAYMENT_RULES,
-                band_thresholds=provisional_rules.BAND_THRESHOLDS,
-            )
+            web_found, pay_found = _configured_criteria(db, evidence_store, inv, findings, rules)
+            web = calculate_website_risk(web_found, catalogue=rules.catalogue("website"), band_thresholds=rules.thresholds)
+            pay = calculate_payment_risk(pay_found, catalogue=rules.catalogue("payment"), band_thresholds=rules.thresholds)
         else:
             web = calculate_website_risk(parts["website"])
             pay = calculate_payment_risk(parts["payment"])
     except InvalidFindingError as exc:
         raise ScoringConflict(f"Stored findings can't be scored: {exc}") from exc
+    web, pay = withhold_unseen(web, access), withhold_unseen(pay, access)
     unconfigured = RISK_BAND_UNCONFIGURED in (web["risk_band"], pay["risk_band"])
 
     breakdown = {
@@ -191,6 +236,8 @@ def score_investigation(
         "excluded_findings": parts["excluded"],
         "investigation_status": inv.status,
         "partial_collection": inv.status == "PARTIAL",
+        "page_access": access,
+        "overall": overall_risk(web, pay, rules) if rules else None,
         "scoring_policy": (
             "Person A deterministic formula over provisional criteria derived from stored observations; "
             "a criterion that can't be decided is left out, never counted as safe."
@@ -199,10 +246,12 @@ def score_investigation(
             "observational and unconfigured findings are excluded, never scored."
         ),
         "configuration_status": (
-            "PROVISIONAL" if provisional else RISK_BAND_UNCONFIGURED if unconfigured else "CONFIGURED"
+            "CONFIGURED" if approved else "PROVISIONAL" if provisional else RISK_BAND_UNCONFIGURED if unconfigured else "CONFIGURED"
         ),
         "configuration_notice": (
-            "Scored with provisional rules that are not officially approved."
+            f"Scored with rules approved by {rules.approval.approved_by} on {rules.approval.approved_on}."
+            if approved
+            else "Scored with provisional rules that are not officially approved."
             if provisional
             else "Official criteria, weights or risk band thresholds are not approved yet, so scores are withheld."
             if unconfigured
@@ -276,6 +325,8 @@ def assessment_to_dict(row: RiskAssessment) -> dict[str, Any]:
         "model_classification": breakdown.get("model_classification"),
         "excluded_findings": breakdown.get("excluded_findings", []),
         "partial_collection": breakdown.get("partial_collection", False),
+        "page_access": breakdown.get("page_access"),
+        "overall": breakdown.get("overall"),
         "configuration_status": breakdown.get("configuration_status"),
         "scoring_version": row.scoring_version,
         "assessed_at": row.assessed_at,

@@ -29,6 +29,7 @@ from backend.database.models import (
     utc_now_iso,
 )
 from backend.database.repositories import AuditLogRepository
+from backend.intelligence.correlation import current_status
 from backend.evidence import EvidenceSecurityError, EvidenceSizeError
 from backend.orchestration.errors import api_error, conflict, not_found, validation
 from backend.orchestration.evidence import verify_evidence_row, verify_investigation_evidence
@@ -234,6 +235,7 @@ def get_case(complaint_id: str, db: Session = Depends(get_db)):
                 "extraction_source": i.extraction_source,
                 "extraction_confidence": i.extraction_confidence,
                 "metadata": _json(i.metadata_json, {}),
+                "intelligence_status": current_status(db, i),
                 "investigations": [
                     {
                         "investigation_id": inv.id,

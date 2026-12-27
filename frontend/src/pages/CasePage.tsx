@@ -15,6 +15,12 @@ function hostOf(url: string): string | null {
   }
 }
 
+/** Known domains this one resembles, recorded when it was extracted. */
+function similarTo(metadata: Record<string, unknown>): string[] {
+  const leads = Array.isArray(metadata.similarity_leads) ? metadata.similarity_leads : [];
+  return leads.map((l) => String((l as { domain?: unknown }).domain ?? "")).filter(Boolean).slice(0, 3);
+}
+
 const STEP_LABELS: Record<string, string> = {
   extract: "Extract indicators",
   correlate: "Check history",
@@ -186,6 +192,7 @@ export function CasePage({
                 <tr>
                   <th scope="col">Type</th>
                   <th scope="col">Value</th>
+                  <th scope="col">Past intelligence</th>
                   <th scope="col">Found by</th>
                   <th scope="col">Website checks</th>
                 </tr>
@@ -201,7 +208,18 @@ export function CasePage({
                         <code>{i.normalized_value}</code>
                       )}
                     </td>
-                    <td>{i.extraction_source === "llm_assisted" ? "Model (advisory)" : "Rule-based parser"}</td>
+                    <td>
+                      <StatusChip value={i.intelligence_status} />
+                      {similarTo(i.metadata).map((lead) => (
+                        <span key={lead} className="hint">
+                          Looks like <code className="url">{defang(lead)}</code>
+                        </span>
+                      ))}
+                    </td>
+                    <td>
+                      {i.extraction_source === "llm_assisted" ? "Local model" : "Rule-based parser"}
+                      {i.metadata.needs_verification === true && <span className="hint">Needs checking</span>}
+                    </td>
                     <td>
                       {i.investigations.length === 0 ? (
                         <span className="muted">

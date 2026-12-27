@@ -3,9 +3,17 @@ import type {
   AuditEntry,
   CaseDetail,
   CaseSummary,
+  Classification,
+  ClassificationAction,
   Decision,
+  DomainIntel,
   EvidenceReport,
+  ImportResult,
+  Insights,
   InvestigationDetail,
+  MonitoredSite,
+  MonitoringOverview,
+  RecordsTable,
   RiskAssessment,
   Review,
   UploadResult,
@@ -167,6 +175,63 @@ export const api = {
     rationale: string;
     approved_official_action: boolean;
   }) => request<Review>("/reviews", json(body)),
+  insights: (id: string) => request<Insights>(`/orchestration/investigations/${encodeURIComponent(id)}/insights`),
+  classify: (
+    id: string,
+    body: {
+      officer_id: string;
+      action: ClassificationAction;
+      category: string | null;
+      remarks: string;
+      evidence_ids: string[];
+      flag_verdicts: Record<string, string>;
+    },
+  ) => request<Classification>(`/orchestration/investigations/${encodeURIComponent(id)}/classification`, json(body)),
+  records: () => request<RecordsTable>("/orchestration/records"),
+  intelSources: () =>
+    request<{ source: string; list_type: string; domains: number; imported_at: string }[]>("/orchestration/intel"),
+  intelLookup: (domain: string) => request<DomainIntel>(`/orchestration/intel/lookup?domain=${encodeURIComponent(domain)}`),
+  importIntel: (file: File, source: string, listType: string, officerId: string) => {
+    const form = new FormData();
+    form.set("file", file);
+    form.set("source", source);
+    form.set("list_type", listType);
+    form.set("officer_id", officerId);
+    return request<ImportResult>("/orchestration/intel/import", { method: "POST", body: form });
+  },
+  monitoring: () => request<MonitoringOverview>("/orchestration/monitoring"),
+  startMonitoring: (investigation_id: string, officer_id: string, interval_hours: number) =>
+    request<MonitoredSite>("/orchestration/monitoring", json({ investigation_id, officer_id, interval_hours })),
+  stopMonitoring: (id: string, officer_id: string) =>
+    request<MonitoredSite>(`/orchestration/monitoring/${encodeURIComponent(id)}/stop`, json({ officer_id })),
+  checkMonitored: (id: string) =>
+    request<{ status: string; error?: string | null; changes: { change_type: string }[] }>(
+      `/orchestration/monitoring/${encodeURIComponent(id)}/check`,
+      json({}),
+    ),
+  acknowledgeAlert: (id: string, officer_id: string) =>
+    request<unknown>(`/orchestration/monitoring/alerts/${encodeURIComponent(id)}/acknowledge`, json({ officer_id })),
+  /** Fetches a file with the officer's token, then saves it under the name the server gives. */
+  download: async (path: string): Promise<void> => {
+    let res: Response;
+    try {
+      res = await fetch(`${BASE}${path}`, { headers: authHeaders(), credentials: "omit", referrerPolicy: "no-referrer" });
+    } catch {
+      throw new ApiError(0, "BACKEND_UNREACHABLE", "Can't reach the AegisPatrol backend.");
+    }
+    if (!res.ok) {
+      const err = (safeJson(await res.text()) as ApiErrorBody | null)?.error;
+      if (res.status === 401 && err?.code === "SIGN_IN_REQUIRED") signOut();
+      throw new ApiError(res.status, err?.code ?? "HTTP_ERROR", err?.message ?? "The file couldn't be created.");
+    }
+    const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "download";
+    const url = URL.createObjectURL(await res.blob());
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  },
   audit: (entityId?: string) =>
     request<AuditEntry[]>(`/orchestration/audit${entityId ? `?entity_id=${encodeURIComponent(entityId)}` : ""}`),
 };
