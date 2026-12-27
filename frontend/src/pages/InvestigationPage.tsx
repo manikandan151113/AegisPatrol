@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { defang, formatBytes, formatTime, shortHash } from "../components/format";
+import { ClassificationForm } from "../components/ClassificationForm";
+import { Insights } from "../components/Insights";
 import { ReviewForm } from "../components/ReviewForm";
 import { ModelView } from "../components/ModelView";
 import { RiskMeter } from "../components/RiskMeter";
@@ -25,6 +27,7 @@ export function InvestigationPage({
   onChanged: () => void;
 }) {
   const { data: inv, error, loading, reload } = useAsync(() => api.getInvestigation(investigationId), investigationId);
+  const insights = useAsync(() => api.insights(investigationId), `insights-${investigationId}`);
   const [verify, setVerify] = useState<EvidenceReport | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -47,6 +50,9 @@ export function InvestigationPage({
   if (!inv) return null;
 
   const latest = inv.risk_assessments[0] ?? null;
+  const rules = latest ? [...latest.website_risk.contributing_rules, ...latest.payment_risk.contributing_rules] : [];
+  const raised = rules.filter((r) => r.status === "PRESENT");
+  const cleared = rules.filter((r) => r.status === "ABSENT");
   const byCategory = groupFindings(inv.findings);
   const verifyById = new Map(verify?.reports.map((r) => [r.evidence_id, r]) ?? []);
   const excludedCodes = new Set(latest?.excluded_findings.map((e) => e.criterion_code) ?? []);
@@ -84,7 +90,7 @@ export function InvestigationPage({
             <button
               className="btn"
               disabled={busy !== null}
-              onClick={() => act("score", async () => { await api.scoreInvestigation(inv.investigation_id); reload(); onChanged(); })}
+              onClick={() => act("score", async () => { await api.scoreInvestigation(inv.investigation_id); reload(); insights.reload(); onChanged(); })}
             >
               {busy === "score" ? "Scoring…" : latest ? "Score again" : "Score risk"}
             </button>
@@ -92,6 +98,26 @@ export function InvestigationPage({
         </div>
         {latest ? (
           <>
+            {latest.page_access && !latest.page_access.readable && (
+              <p className="notice notice-hold">
+                The page couldn't be read ({humanize(latest.page_access.state ?? "UNAVAILABLE").toLowerCase()}
+                {latest.page_access.http_status ? `, HTTP ${latest.page_access.http_status}` : ""}). This doesn't mean the
+                site is safe: scam pages are often taken down quickly.
+              </p>
+            )}
+            {latest.overall && (
+              <p className="overall">
+                <strong>Overall risk</strong>
+                <StatusChip value={latest.overall.risk_level} />
+                <span>
+                  {latest.overall.score_percentage == null ? "No score" : `${latest.overall.score_percentage}% weighted score`}
+                </span>
+                <span>
+                  {latest.overall.red_flag_count} red flags in {latest.overall.applicable_criteria_count} criteria checked
+                  {latest.overall.red_flag_percentage != null && ` (${latest.overall.red_flag_percentage}%)`}
+                </span>
+              </p>
+            )}
             <div className="meters">
               <RiskMeter label="Website risk" risk={latest.website_risk} />
               <RiskMeter label="Payment risk" risk={latest.payment_risk} />
@@ -100,19 +126,31 @@ export function InvestigationPage({
               {latest.configuration_status === "PROVISIONAL" && (
                 <strong>Provisional scores: these rules are not officially approved. </strong>
               )}
-              Scored {formatTime(latest.assessed_at)} with rules {latest.scoring_version}.
+              Scored {formatTime(latest.assessed_at)} with {latest.scoring_version}.
               {[latest.website_risk.risk_band, latest.payment_risk.risk_band].includes("UNCONFIGURED") &&
                 " Where rules aren't approved yet, no percentage is shown."}
             </p>
-            {[...latest.website_risk.contributing_rules, ...latest.payment_risk.contributing_rules].length > 0 && (
-              <ul className="notes">
-                {[...latest.website_risk.contributing_rules, ...latest.payment_risk.contributing_rules].map((r) => (
-                  <li key={r.criterion_code}>
-                    {r.title}: <strong>{r.status === "PRESENT" ? "yes" : "no"}</strong>
-                    {r.status === "PRESENT" && ` (${r.reason})`}
-                  </li>
-                ))}
-              </ul>
+            {raised.length > 0 && (
+              <>
+                <h4>Red flags</h4>
+                <ul className="notes">
+                  {raised.map((r) => (
+                    <li key={r.criterion_code}>
+                      <strong>{r.title}</strong>: {r.reason}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {cleared.length > 0 && (
+              <details className="excluded">
+                <summary>{cleared.length} criteria checked and not found</summary>
+                <ul>
+                  {cleared.map((r) => (
+                    <li key={r.criterion_code}>{r.title}</li>
+                  ))}
+                </ul>
+              </details>
             )}
             <ModelView view={latest.model_classification} />
             {latest.excluded_findings.length > 0 && (
@@ -138,6 +176,9 @@ export function InvestigationPage({
         )}
       </section>
 
+      {insights.data && <Insights data={insights.data} investigationId={inv.investigation_id} onChanged={insights.reload} />}
+      {insights.error && <p className="notice notice-hold">Payment and hosting details couldn't be loaded: {insights.error.message}</p>}
+
       <section aria-labelledby="findings-title">
         <h3 id="findings-title">What the check found</h3>
         {inv.findings.length === 0 && <p className="empty">No findings were recorded.</p>}
@@ -159,7 +200,7 @@ export function InvestigationPage({
                     {f.not_assessable_reason && <span className="muted">{humanize(f.not_assessable_reason)}</span>}
                   </li>
                 ))}
-                {collapsed && (
+                {collapsed && !latest?.overall && (
                   <li>
                     <StatusChip value="NOT_ASSESSABLE" />
                     <span className="finding-title">
@@ -246,6 +287,20 @@ export function InvestigationPage({
       </section>
 
       {actionError && <p className="notice notice-risk">{actionError}</p>}
+
+      {insights.data && inv.scorable && (
+        <ClassificationForm
+          key={latest?.risk_assessment_id ?? "unscored"}
+          investigationId={inv.investigation_id}
+          insights={insights.data}
+          assessment={latest}
+          evidence={inv.evidence}
+          onSaved={() => {
+            insights.reload();
+            onChanged();
+          }}
+        />
+      )}
 
       <section aria-labelledby="decisions-title">
         <h3 id="decisions-title">Officer decisions ({inv.reviews.length})</h3>

@@ -56,6 +56,7 @@ from backend.intelligence.correlation import HistoricalCorrelator
 from backend.intelligence.deduplication import IndicatorPipeline
 from backend.intelligence.normalization import compute_dedup_hash, normalize_url
 from backend.orchestration.classifier import classify_investigation
+from backend.orchestration.llm_extraction import suggest_indicators
 from backend.orchestration.planner import candidate_actions, choose_next
 from backend.orchestration.scoring import (
     SCORABLE_INVESTIGATION_STATUSES,
@@ -161,14 +162,21 @@ def build_case_workflow(services: OrchestrationServices, *, use_langgraph: bool 
     session_factory = services.session_factory
     settings = services.settings
 
-    def extract(state: CaseState) -> CaseState:
+    async def extract(state: CaseState) -> CaseState:
         db = session_factory()
         try:
             complaint = db.query(Complaint).filter(Complaint.id == state["complaint_id"]).first()
             if complaint is None:
                 return {"status": "NOT_FOUND", "errors": [f"Complaint '{state['complaint_id']}' not found."], "steps": ["extract"]}
+            # The model reads each complaint once, or again when the officer asks for a fresh check.
+            seen = db.query(Indicator.id).filter(Indicator.complaint_id == complaint.id).first() is not None
+            suggested = (
+                []
+                if seen and not state.get("reinvestigate")
+                else await suggest_indicators(services.llm, complaint.id, complaint.incident_summary)
+            )
             with _WRITE_STEP_LOCK:
-                result = IndicatorPipeline(db).extract_and_store_for_complaint(complaint)
+                result = IndicatorPipeline(db).extract_and_store_for_complaint(complaint, suggested)
             indicators = [
                 {
                     "indicator_id": i.id,
@@ -212,6 +220,7 @@ def build_case_workflow(services: OrchestrationServices, *, use_langgraph: bool 
             seen: set[str] = set()
             targets: list[dict[str, Any]] = []
             skipped: list[str] = []
+            unconfirmed: list[str] = []  # the model's reading of the text: a person checks it before any visit
             candidates = [
                 i for i in state.get("indicators", []) if i["indicator_type"] in INVESTIGABLE_TYPES
             ]
@@ -222,6 +231,9 @@ def build_case_workflow(services: OrchestrationServices, *, use_langgraph: bool 
                 ind = db.query(Indicator).filter(Indicator.id == ind_info["indicator_id"]).first()
                 url = _target_url(ind) if ind else None
                 if not url or url in seen:
+                    continue
+                if ind.extraction_source == "llm_assisted":
+                    unconfirmed.append(ind.normalized_value)
                     continue
                 host = (urlsplit(url).hostname or "").lower()
                 if ind.indicator_type == "url":
@@ -247,6 +259,11 @@ def build_case_workflow(services: OrchestrationServices, *, use_langgraph: bool 
             errors = list(state.get("errors", []))
             if skipped:
                 errors.append(f"Target limit reached; not investigated: {', '.join(skipped)}")
+            if unconfirmed:
+                errors.append(
+                    f"Suggested by the local model, so not visited: {', '.join(unconfirmed)}. "
+                    "If it's right, add a complaint with the full address."
+                )
             return {"targets": targets, "errors": errors, "steps": state["steps"] + ["select_targets"]}
         finally:
             db.close()

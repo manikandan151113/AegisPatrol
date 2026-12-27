@@ -71,6 +71,15 @@ EXPIRED_MARKERS = (
     "page has expired",
     "offer expired",
 )
+# Only trusted on short pages, so an article that mentions these words isn't misread.
+SHORT_NOTICE_CHARS = 1500
+SUSPENDED_MARKERS = (
+    "account suspended",
+    "account has been suspended",
+    "this account has been disabled",
+    "website has been suspended",
+)
+PRIVATE_PROFILE_MARKERS = ("this account is private", "this profile is private")
 SENSITIVE_HEADERS = frozenset(
     {"set-cookie", "cookie", "authorization", "proxy-authorization", "x-api-key"}
 )
@@ -103,8 +112,13 @@ def _classify_website_access_state(
     lowered = visible_text[:4000].lower()
     if http_status == 403 and any(m in lowered for m in GEO_RESTRICTED_MARKERS):
         return WebsiteAccessState.GEO_RESTRICTED
+    if len(visible_text) <= SHORT_NOTICE_CHARS:
+        if any(m in lowered for m in SUSPENDED_MARKERS):
+            return WebsiteAccessState.ACCOUNT_SUSPENDED
+        if any(m in lowered for m in PRIVATE_PROFILE_MARKERS):
+            return WebsiteAccessState.PRIVATE_PROFILE
     if http_status == 403:
-        return WebsiteAccessState.UNAVAILABLE
+        return WebsiteAccessState.ACCESS_DENIED
     if http_status is not None and http_status >= 400:
         return WebsiteAccessState.UNAVAILABLE
     if any(m in lowered for m in EXPIRED_MARKERS):

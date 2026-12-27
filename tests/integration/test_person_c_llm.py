@@ -41,6 +41,7 @@ class FakeOllama:
             "reasons": ["Page: Demo Pay asks for payment to demo@upi", "Complaint: KYC desk asked for a fee"],
         }
         self.plan = plan  # None = pick the first FOLLOW_REDIRECT if offered, else STOP
+        self.found: list[dict] = []  # what the extraction prompt returns
         self.fail = fail
         self.status = status
 
@@ -62,6 +63,8 @@ class FakeOllama:
             answer = self.classify if isinstance(self.classify, str) else {"website_type": self.classify["website_type"]}
         elif system.startswith("You sort"):
             answer = self.classify if isinstance(self.classify, str) else {"fraud_type": self.classify["fraud_type"]}
+        elif system.startswith("You find"):
+            answer = {"indicators": self.found}
         else:
             allowed = body["format"]["properties"]["choice"]["enum"]
             user = body["messages"][1]["content"]

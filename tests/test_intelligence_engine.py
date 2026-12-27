@@ -144,11 +144,11 @@ def test_extraction_deduplication_and_historical_correlation():
     ext2 = client.post("/api/v1/intelligence/extract", json={"complaint_id": comp2_id})
     upi_ind2 = next(i for i in ext2.json()["indicators"] if i["indicator_type"] == "upi_id")
 
-    # Correlation should now detect 2 linked complaints -> UNDER_MONITORING
+    # Correlation should now detect 2 linked complaints -> PREVIOUSLY_REPORTED
     corr2 = client.get(f"/api/v1/intelligence/correlate/{upi_ind2['indicator_id']}")
     assert corr2.status_code == 200
     assert corr2.json()["total_linked_complaints"] == 2
-    assert corr2.json()["classification_status"] == "UNDER_MONITORING"
+    assert corr2.json()["classification_status"] == "PREVIOUSLY_REPORTED"
 
 def test_domain_normalization_and_lookalikes():
     assert normalize_domain("https://example-bank.com") == "example-bank.com"

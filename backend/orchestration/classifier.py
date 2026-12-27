@@ -27,7 +27,7 @@ from backend.evidence import EvidenceStore
 from backend.orchestration.evidence import verify_evidence_row
 from backend.orchestration.llm import LlmUnavailable, LocalLlm
 
-PROMPT_VERSION = "classify.v4"
+PROMPT_VERSION = "classify.v5"
 COMPLAINT_ONLY_MAX_CONFIDENCE = 0.4
 MAX_COMPLAINT_CHARS = 1500
 MAX_PAGE_CHARS = 3000
@@ -56,6 +56,9 @@ FRAUD_TYPES = (
     "FAKE_CUSTOMER_SUPPORT",
     "CRYPTO_FRAUD",
     "ILLEGAL_BETTING",
+    "FAKE_SOCIAL_LOGIN",
+    "MALWARE_DOWNLOAD",
+    "ILLEGAL_CONTENT",
     "GENERIC_PHISHING",
     "NO_FRAUD_INDICATED",
     "UNCLEAR",

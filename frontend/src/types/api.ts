@@ -43,6 +43,7 @@ export interface CaseIndicator {
   normalized_value: string;
   extraction_source: string;
   extraction_confidence: number | null;
+  intelligence_status: string;
   metadata: Record<string, unknown>;
   investigations: InvestigationRef[];
 }
@@ -135,6 +136,10 @@ export interface RiskAssessment {
   payment_risk: CategoryRisk;
   excluded_findings: { criterion_code: string; category: string; status: string; reason: string }[];
   partial_collection: boolean;
+  /** Null for checks made before page access was recorded. */
+  page_access?: { readable: boolean; state: string | null; http_status: number | null } | null;
+  /** Null until rules are configured, and for checks scored before this was added. */
+  overall?: OverallRisk | null;
   model_classification?: ModelClassification | null;
   configuration_status?: string | null;
   scoring_version: string;
@@ -193,4 +198,124 @@ export interface UploadResult {
   record_count: number;
   duplicate_count: number;
   missing_fields_warnings: string[];
+}
+
+/** Website and payment scores combined, with the counts behind them. */
+export interface OverallRisk {
+  score_percentage: number | null;
+  risk_level: RiskBand;
+  red_flag_count: number;
+  applicable_criteria_count: number;
+  red_flag_percentage: number | null;
+}
+
+export type ClassificationAction = "ACCEPT" | "REJECT" | "MODIFY" | "FURTHER_EXAMINATION" | "BENIGN";
+
+export interface Classification {
+  id: string;
+  reviewer_id: string;
+  action: ClassificationAction;
+  ai_category: string | null;
+  final_category: string | null;
+  remarks: string;
+  evidence_ids: string[];
+  flag_verdicts: Record<string, string>;
+  reviewed_at: string;
+}
+
+export interface IntelEntry {
+  domain: string;
+  list_type: string;
+  source: string;
+  reason: string | null;
+  reliability: string;
+  listed_at: string | null;
+}
+
+export interface DomainIntel {
+  domain: string;
+  blacklist_status: string;
+  entries: IntelEntry[];
+  other_complaint_count: number;
+  other_complaints: string[];
+  previous_actions: { at: string; by: string }[];
+  related_blacklisted: IntelEntry[];
+  note: string;
+}
+
+export interface Insights {
+  categories: Record<string, string>;
+  ai_category: string | null;
+  verification: "Pending" | "Confirmed" | "Rejected";
+  classifications: Classification[];
+  payment: {
+    payment_modes: string[];
+    payment_gateway: string[];
+    gateway_domains: string[];
+    beneficiary_information: string;
+    payees: string[];
+    anonymous_payment: string;
+    suspicious_payment: string;
+    unauthorised_gateway: string;
+    red_flag_count: number;
+  };
+  intelligence: DomainIntel;
+  related_sites: {
+    domain: string;
+    investigation_id: string;
+    strength: "strong" | "medium" | "weak";
+    links: { type: string; value: string; strength: string }[];
+    blacklist_status: string;
+  }[];
+  infrastructure: {
+    ips: string[];
+    nameservers: string[];
+    mail_servers: string[];
+    registrar: string | null;
+    registered_at: string | null;
+    expires_at: string | null;
+    domain_age_days: number | null;
+    hosting: string[];
+    asn: string[];
+    abuse_contacts: string[];
+    certificate_issuer: string | null;
+    certificate_expires: string | null;
+  };
+  monitored: boolean;
+}
+
+export interface RecordsTable {
+  columns: string[];
+  records: { investigation_id: string; complaint_id: string; values: Record<string, string | number | null> }[];
+}
+
+export interface ImportResult {
+  source: string;
+  added: number;
+  updated: number;
+  rejected_count: number;
+  rejected: string[];
+}
+
+export interface MonitoredSite {
+  id: string;
+  target_url: string;
+  interval_hours: number;
+  last_checked_at: string | null;
+  last_error: string | null;
+  next_check_at: string;
+}
+
+export interface MonitoringOverview {
+  scheduler_enabled: boolean;
+  sites: MonitoredSite[];
+  alerts: {
+    id: string;
+    target_url: string;
+    change_type: string;
+    old_value: string | null;
+    new_value: string | null;
+    created_at: string;
+    acknowledged_at: string | null;
+  }[];
 }

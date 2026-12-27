@@ -23,6 +23,17 @@ const TONES: Record<string, Tone> = {
   UNCONFIGURED: "muted",
   UNVERIFIED: "muted",
   NOT_AVAILABLE: "muted",
+  UNKNOWN_NEW: "muted",
+  WHITELISTED: "ok",
+  BLACKLISTED: "risk",
+  PREVIOUSLY_ACTIONED: "risk",
+  PREVIOUSLY_REPORTED: "hold",
+  UNDER_MONITORING: "hold",
+  CONFIRMED_BLACKLISTED: "risk",
+  SUSPECTED: "hold",
+  REPORTED: "hold",
+  NOT_FOUND: "muted",
+  UNKNOWN: "muted",
 };
 
 const LABELS: Record<string, string> = {
@@ -36,6 +47,14 @@ const LABELS: Record<string, string> = {
   DISMISS: "Dismissed",
   HOLD: "On hold",
   NEW: "New",
+  UNKNOWN_NEW: "New",
+  WHITELISTED: "Whitelisted or benign",
+  CONFIRMED_BLACKLISTED: "Blacklisted",
+  NOT_FOUND: "Not in any list",
+  UNKNOWN: "Unknown",
+  UPI_ID: "UPI ID",
+  upi_id: "UPI ID",
+  ifsc: "IFSC code",
   EXTRACTED: "Indicators extracted",
 };
 

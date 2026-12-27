@@ -9,6 +9,7 @@ Features:
 
 from __future__ import annotations
 
+import re
 import asyncio
 import threading
 import time
@@ -111,6 +112,23 @@ def _extract_vcard_fn(entity: dict[str, Any]) -> str | None:
     return None
 
 
+def _abuse_contacts(entities: Any, depth: int = 0) -> list[str]:
+    """Emails of entities whose published role is "abuse" (often nested under the registrar)."""
+    found: list[str] = []
+    for ent in entities if isinstance(entities, list) and depth < 3 else []:
+        if not isinstance(ent, dict):
+            continue
+        vcard = ent.get("vcardArray")
+        if "abuse" in {str(r).lower() for r in (ent.get("roles") or [])} and isinstance(vcard, list) and len(vcard) > 1:
+            for entry in vcard[1] if isinstance(vcard[1], list) else []:
+                if isinstance(entry, list) and len(entry) >= 4 and str(entry[0]).lower() == "email":
+                    email = str(entry[3]).strip().lower()
+                    if re.fullmatch(r"[\w.+\-]{1,64}@[\w\-]+(?:\.[\w\-]+)+", email) and email not in found:
+                        found.append(email[:254])
+        found.extend(e for e in _abuse_contacts(ent.get("entities"), depth + 1) if e not in found)
+    return found[:5]
+
+
 def _parse_rdap_domain(data: dict[str, Any], target: str, source_url: str) -> RdapRecord:
     events = data.get("events") if isinstance(data.get("events"), list) else []
     reg_at = exp_at = upd_at = None
@@ -163,6 +181,7 @@ def _parse_rdap_domain(data: dict[str, Any], target: str, source_url: str) -> Rd
         nameservers=nameservers[:32],
         statuses=statuses,
         registrant_summary=registrant_summary,
+        abuse_contacts=_abuse_contacts(data.get("entities")),
         registry=port43,
         rdap_source_url=source_url[:512],
         queried_at=utc_now(),
@@ -211,6 +230,7 @@ def _parse_rdap_ip_and_asn(
         nameservers=[],
         statuses=statuses,
         registrant_summary=org or name,
+        abuse_contacts=_abuse_contacts(data.get("entities")),
         registry=str(data.get("port43", "")).strip()[:128] or handle,
         rdap_source_url=source_url[:512],
         queried_at=utc_now(),

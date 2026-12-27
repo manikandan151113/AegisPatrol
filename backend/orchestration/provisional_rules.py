@@ -62,6 +62,13 @@ _BAD_CERTIFICATE = {
 }
 
 
+def site_domain(host: str) -> str:
+    """The name that identifies one site: on a shared platform that is the full host, not the platform."""
+    host = (host or "").lower().rstrip(".").removeprefix("www.")
+    registered = registered_domain(host)
+    return host if registered in _SHARED_HOSTS else registered
+
+
 def _host(url: str) -> str:
     try:
         return (urlsplit(url).hostname or "").lower()
@@ -106,7 +113,7 @@ def _domain_age(rdap: dict[str, Any] | None, final_url: str, checked_at: str) ->
 
 def _credential_form(forms: dict[str, Any] | None, gated: bool) -> tuple[str, str]:
     if gated:
-        return "NOT_ASSESSABLE", "The page is behind a CAPTCHA or protection."
+        return "NOT_ASSESSABLE", "The page couldn't be read."
     if forms is None or forms["status"] == "NOT_ASSESSABLE":
         return "NOT_ASSESSABLE", "Forms weren't captured."
     if (forms["details"] or {}).get("has_password_field"):
@@ -129,7 +136,9 @@ def derive_website_criteria(findings: list[dict[str, Any]], target_url: str, che
     by_code = {f["criterion_code"]: f for f in findings}
     tls, rdap = by_code.get("INFRA_TLS_CERTIFICATE"), by_code.get("INFRA_RDAP_REGISTRATION")
     forms, chain = by_code.get("WEB_HTML_FORMS"), by_code.get("WEB_REDIRECT_CHAIN")
-    gated = any((by_code.get(c) or {}).get("status") == "PRESENT" for c in ("WEB_CAPTCHA_GATE", "WEB_PROTECTED_CONTENT"))
+    page_access = by_code.get("WEB_PAGE_ACCESS") or {}
+    unreadable = page_access.get("status") == "ABSENT"
+    gated = unreadable or any((by_code.get(c) or {}).get("status") == "PRESENT" for c in ("WEB_CAPTCHA_GATE", "WEB_PROTECTED_CONTENT"))
     hops = ((chain or {}).get("details") or {}).get("hops") or []
     final_url = str(hops[-1].get("to_url") or target_url) if hops else target_url
 

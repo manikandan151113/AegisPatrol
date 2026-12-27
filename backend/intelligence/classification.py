@@ -1,36 +1,39 @@
 from typing import List, Dict, Any
 
-# Priority order for assigning intelligence status
+# Priority order for assigning intelligence status. A whitelisted domain that also appears in
+# complaints (a bank's real site, say) stays whitelisted.
 STATUS_PRIORITY = {
     "BLACKLISTED": 1,
     "PREVIOUSLY_ACTIONED": 2,
     "UNDER_MONITORING": 3,
     "WHITELISTED": 4,
-    "UNKNOWN_NEW": 5,
+    "PREVIOUSLY_REPORTED": 5,
+    "UNKNOWN_NEW": 6,
 }
+
+
+def _match_status(match: Dict[str, Any]) -> str:
+    # Being named in another complaint means "reported". Older rows stored it as UNDER_MONITORING.
+    if match.get("matched_entity_type") == "complaint":
+        return "PREVIOUSLY_REPORTED"
+    return match.get("match_status") or "UNKNOWN_NEW"
+
 
 def determine_indicator_status(
     historical_matches: List[Dict[str, Any]],
     linked_complaint_count: int,
-    prior_investigation_count: int,
+    official_action_count: int = 0,
 ) -> str:
     """
-    Determines the intelligence classification status of an indicator based on
-    historical records, blacklists/whitelists, and prior investigations.
+    Status of an indicator from recorded intelligence only.
+
+    PREVIOUSLY_ACTIONED needs an officer-approved official action. A website check by this
+    platform is not an action and never changes the status.
     """
-    if historical_matches:
-        sorted_matches = sorted(
-            historical_matches,
-            key=lambda m: STATUS_PRIORITY.get(m.get("match_status", "UNKNOWN_NEW"), 99),
-        )
-        top_status = sorted_matches[0].get("match_status")
-        if top_status in STATUS_PRIORITY and top_status != "UNKNOWN_NEW":
-            return top_status
-
-    if prior_investigation_count > 0:
-        return "PREVIOUSLY_ACTIONED"
-
+    statuses = [_match_status(m) for m in historical_matches]
+    if official_action_count > 0:
+        statuses.append("PREVIOUSLY_ACTIONED")
     if linked_complaint_count > 1:
-        return "UNDER_MONITORING"
-
-    return "UNKNOWN_NEW"
+        statuses.append("PREVIOUSLY_REPORTED")
+    known = [s for s in statuses if s in STATUS_PRIORITY]
+    return min(known, key=STATUS_PRIORITY.__getitem__) if known else "UNKNOWN_NEW"

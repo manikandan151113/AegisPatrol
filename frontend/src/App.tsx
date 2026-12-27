@@ -5,21 +5,34 @@ import { UploadPanel } from "./components/UploadPanel";
 import { useAsync } from "./hooks/useAsync";
 import { AuditPage } from "./pages/AuditPage";
 import { CasePage } from "./pages/CasePage";
+import { IntelPage } from "./pages/IntelPage";
 import { InvestigationPage } from "./pages/InvestigationPage";
+import { MonitoringPage } from "./pages/MonitoringPage";
+import { RecordsPage } from "./pages/RecordsPage";
 import { SignInPage } from "./pages/SignInPage";
 import { api, currentOfficer, onSignedOut, signOut } from "./services/api";
+
+const TOOLS = ["records", "watchlists", "monitoring", "audit"] as const;
+type Tool = (typeof TOOLS)[number];
+const TOOL_LABELS: Record<Tool, string> = {
+  records: "Records",
+  watchlists: "Watchlists",
+  monitoring: "Monitoring",
+  audit: "Activity log",
+};
 
 type Route =
   | { view: "home" }
   | { view: "case"; id: string }
   | { view: "investigation"; id: string }
-  | { view: "audit" };
+  | { view: Tool };
 
 function parseHash(hash: string): Route {
   const [, view, id] = hash.replace(/^#/, "").split("/");
   if (view === "case" && id) return { view: "case", id: decodeURIComponent(id) };
   if (view === "investigation" && id) return { view: "investigation", id: decodeURIComponent(id) };
-  if (view === "audit") return { view: "audit" };
+  const tool = TOOLS.find((t) => t === view);
+  if (tool) return { view: tool };
   return { view: "home" };
 }
 
@@ -68,9 +81,11 @@ export default function App() {
           <a href="#/" aria-current={route.view === "home" || route.view === "case" ? "page" : undefined}>
             Cases
           </a>
-          <a href="#/audit" aria-current={route.view === "audit" ? "page" : undefined}>
-            Activity log
-          </a>
+          {TOOLS.map((t) => (
+            <a key={t} href={`#/${t}`} aria-current={route.view === t ? "page" : undefined}>
+              {TOOL_LABELS[t]}
+            </a>
+          ))}
         </nav>
         <span className={`backend ${health.error ? "is-down" : health.data ? "is-up" : ""}`} role="status">
           {health.error ? "Backend offline" : health.data ? "Backend connected" : "Connecting…"}
@@ -80,7 +95,7 @@ export default function App() {
             className={`backend ${model.data.available ? "is-up" : "is-off"}`}
             title={model.data.reason ?? undefined}
           >
-            {model.data.available ? `Model: ${model.data.model}` : model.data.enabled ? "Model offline" : "Model off"}
+            {model.data.available ? "Model connected" : model.data.enabled ? "Model offline" : "Model off"}
           </span>
         )}
         {officer && (
@@ -139,6 +154,9 @@ export default function App() {
             onChanged={refresh}
           />
         )}
+        {route.view === "records" && <RecordsPage />}
+        {route.view === "watchlists" && <IntelPage />}
+        {route.view === "monitoring" && <MonitoringPage />}
         {route.view === "audit" && <AuditPage />}
         </ErrorBoundary>
       </main>
