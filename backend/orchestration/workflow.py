@@ -373,6 +373,7 @@ def build_case_workflow(services: OrchestrationServices, *, use_langgraph: bool 
                         model_confidence=confidence,
                         model_classification=view,
                         rules_profile=services.settings.risk_rules_profile,
+                        evidence_store=services.evidence_store,
                     )
                 except ScoringConflict as exc:
                     errors.append(str(exc))

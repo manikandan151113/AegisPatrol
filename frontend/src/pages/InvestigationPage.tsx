@@ -98,15 +98,15 @@ export function InvestigationPage({
             </div>
             <p className="hint">
               {latest.configuration_status === "PROVISIONAL" && (
-                <strong>Provisional website score: these rules are not officially approved. </strong>
+                <strong>Provisional scores: these rules are not officially approved. </strong>
               )}
               Scored {formatTime(latest.assessed_at)} with rules {latest.scoring_version}.
               {[latest.website_risk.risk_band, latest.payment_risk.risk_band].includes("UNCONFIGURED") &&
                 " Where rules aren't approved yet, no percentage is shown."}
             </p>
-            {latest.website_risk.contributing_rules.length > 0 && (
+            {[...latest.website_risk.contributing_rules, ...latest.payment_risk.contributing_rules].length > 0 && (
               <ul className="notes">
-                {latest.website_risk.contributing_rules.map((r) => (
+                {[...latest.website_risk.contributing_rules, ...latest.payment_risk.contributing_rules].map((r) => (
                   <li key={r.criterion_code}>
                     {r.title}: <strong>{r.status === "PRESENT" ? "yes" : "no"}</strong>
                     {r.status === "PRESENT" && ` (${r.reason})`}

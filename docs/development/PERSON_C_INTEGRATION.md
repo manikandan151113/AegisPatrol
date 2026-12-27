@@ -64,8 +64,8 @@ browser talks to one origin.
 
 ## Test results (local, Windows, Python 3.12)
 
-- Full suite: **311 passed, 6 skipped** (the skips are Person B's OCR and Windows-symlink tests).
-- Dashboard: `npm test` runs **22 Vitest tests** (review form, defanging, sign-in session).
+- Full suite, 27 Dec 2026, with Tesseract: **441 passed, 4 skipped** (symlink tests need Windows admin rights).
+- Dashboard: `npm test` runs **27 Vitest tests** (review form, defanging, sign-in session).
 - Same Person C tests with LangGraph blocked (simulating current CI): all pass.
 - Frontend: `npm run typecheck` and `npm run build` pass.
 - Manually exercised in a browser: upload → process → passive check of `example.com` → score →
@@ -134,17 +134,23 @@ registered domain (`www.example.com` -> `example.com`) and use ARIN first, with 
 after evidence is already written to disk, returning `500` and leaving orphan files. The
 orchestration path always uses real indicators, but the direct endpoint should check first.
 
-## Provisional website scores
+## Provisional risk scores
 
-Set `RISK_RULES_PROFILE=provisional` in `.env` to show website scores before the official rules are
-approved. Default is `official` (no score). `backend/orchestration/provisional_rules.py` holds the rules:
-the team's earlier placeholder weights, with the conditions from `PROPOSAL_FINDINGS_TO_CRITERIA.md`.
+Set `RISK_RULES_PROFILE=provisional` in `.env` to show scores before the official rules are
+approved. Default is `official` (no score). `backend/orchestration/provisional_rules.py` holds the rules.
+Website rules use the team's earlier placeholder weights and the conditions in
+`PROPOSAL_FINDINGS_TO_CRITERIA.md`.
 
 - Results are marked `PROVISIONAL` in the API and dashboard, with their own scoring version.
 - Official rules in Person A's catalogue replace them automatically.
-- Four of six criteria can be checked today. Brand impersonation needs an approved brand list; hidden
+- Four of six website criteria can be checked today. Brand impersonation needs an approved brand list; hidden
   registrant isn't collected yet. Both are `NOT_ASSESSABLE`.
-- Payment risk stays `UNCONFIGURED`: `10_PAYMENT_RED_FLAGS.md` says payment flags must not be invented.
+- Payment rules are ours, with their own `PROV_PAY_*` codes. They are **not** the official 16 flags, which
+  `10_PAYMENT_RED_FLAGS.md` says must not be invented. Three rest on public guidance (RBI's
+  [BE(A)WARE booklet](https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=53372), NPCI's
+  [UPI Safety Shield](https://npci.org.in/what-we-do/upi/upi-safety-shield)); three are team heuristics. Weights are ours.
+- Known limits: text rules read English page text only, not text inside images. Genuine checkout pages also
+  ask for a CVV or OTP, so an officer must judge that flag.
 
 ## Local model (Ollama)
 

@@ -337,6 +337,7 @@ def score(
             investigation_id,
             model_confidence=(body.model_confidence if body else None),
             rules_profile=services.settings.risk_rules_profile,
+            evidence_store=services.evidence_store,
         )
     except ScoringNotFound:
         raise not_found("Investigation", investigation_id)

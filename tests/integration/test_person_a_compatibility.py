@@ -2,9 +2,9 @@
 
 Reads `origin/feature/intelligence-engine` via read-only `git show` (zero branch switching,
 zero edits to Person A files) to verify:
-1. Person B's raw benign observational findings trigger Person A's dynamic weight-2.0 hazard
-   and PAYMENT_SLOT_01..16 doubles TBD_PAY_01..16 to 32 rules.
-2. Person B's `person_a_adapter.filter_scorable_findings()` neutralizes both hazards.
+1. Person B's raw observational findings no longer produce a score. (Person A's engine used to give
+   them a weight of 2.0; fixed in `a6b65ba`.)
+2. Person B's `person_a_adapter.filter_scorable_findings()` still removes them before scoring.
 3. `to_person_a_investigation_response()` validates against Person A's actual Pydantic
    `InvestigationResponse` model.
 4. `build_persistence_bundle()` rows match every column constraint in Person A's actual
@@ -75,24 +75,13 @@ def _load_person_a_risk_functions() -> dict[str, Any]:
     """Load pure-Python scoring functions from Person A's risk_engine.py with stubbed SQLAlchemy."""
     src = _git_show("backend/intelligence/risk_engine.py")
     tree = ast.parse(src)
-    keep_names = {
-        "WEBSITE_RULE_CATALOGUE",
-        "PAYMENT_RULE_CATALOGUE",
-        "_determine_risk_band",
-        "_compute_category_risk",
-        "calculate_website_risk",
-        "calculate_payment_risk",
-    }
+    # Everything the pure scoring functions need; database models and services are left out.
     selected_nodes = [
         node
         for node in tree.body
-        if (isinstance(node, (ast.Import, ast.ImportFrom)) and getattr(node, "module", "") in (None, "typing"))
-        or (isinstance(node, ast.FunctionDef) and node.name in keep_names)
-        or (
-            isinstance(node, ast.AnnAssign)
-            and isinstance(node.target, ast.Name)
-            and node.target.id in keep_names
-        )
+        if (isinstance(node, (ast.Import, ast.ImportFrom)) and getattr(node, "module", "") in (None, "", "typing"))
+        or isinstance(node, (ast.FunctionDef, ast.Assign, ast.AnnAssign))
+        or (isinstance(node, ast.ClassDef) and node.name == "InvalidFindingError")
     ]
     mod_ast = ast.Module(body=selected_nodes, type_ignores=[])
     ns: dict[str, Any] = {}
@@ -191,7 +180,7 @@ def _make_sample_pipeline_result(status: PipelineStatus) -> PersonBPipelineResul
     )
 
 
-def test_person_a_risk_engine_hazard_proven_and_neutralized_by_adapter() -> None:
+def test_person_a_risk_engine_never_scores_raw_observations() -> None:
     pa_risk = _load_person_a_risk_functions()
     res = _make_sample_pipeline_result(PipelineStatus.COMPLETED)
     _, finding_rows, _ = build_persistence_bundle(res)
@@ -207,27 +196,25 @@ def test_person_a_risk_engine_hazard_proven_and_neutralized_by_adapter() -> None
         if r.category == "payment"
     ]
 
-    # Documented Person A bug on unfiltered observational rows:
+    # Unfiltered observations stay visible but are never scored:
     unfiltered_web = pa_risk["calculate_website_risk"](web_raw)
-    assert unfiltered_web["score_percentage"] == 50.0
-    assert unfiltered_web["total_criteria_count"] == 8  # 6 catalogue + 2 dynamic observational codes
-    assert "WEB_PAGE_TITLE" in {r["criterion_code"] for r in unfiltered_web["contributing_rules"]}
+    assert unfiltered_web["score_percentage"] is None
+    assert unfiltered_web["risk_band"] == "UNCONFIGURED"
+    assert "WEB_PAGE_TITLE" in unfiltered_web["uncatalogued_criteria"]
 
     unfiltered_pay = pa_risk["calculate_payment_risk"](pay_raw)
-    assert unfiltered_pay["total_criteria_count"] == 32  # 16 TBD_PAY_* + 16 PAYMENT_SLOT_*!
+    assert unfiltered_pay["score_percentage"] is None
+    assert unfiltered_pay["assessable_criteria_count"] == 0
 
-    # Adapter neutralizes both hazards cleanly:
-    filtered_web = filter_scorable_findings([r for r in finding_rows if r.category == "website"])
-    filtered_pay = filter_scorable_findings([r for r in finding_rows if r.category == "payment"])
-    safe_web = pa_risk["calculate_website_risk"](filtered_web)
-    safe_pay = pa_risk["calculate_payment_risk"](filtered_pay)
+    # Also true once a catalogue exists: unknown codes don't change the score.
+    rules = {"RULE_1": {"title": "Rule", "weight": 1.0}}
+    known = [{"criterion_code": "RULE_1", "title": "Rule", "status": "ABSENT", "evidence_ids": []}]
+    scored = pa_risk["calculate_website_risk"](web_raw + known, catalogue=rules, band_thresholds=[(0.0, "LOW")])
+    assert scored["score_percentage"] == 0.0 and scored["total_criteria_count"] == 1
 
-    assert safe_web["score_percentage"] is None
-    assert safe_web["risk_band"] == "INSUFFICIENT_DATA"
-    assert safe_web["total_criteria_count"] == 6
-    assert safe_pay["score_percentage"] is None
-    assert safe_pay["risk_band"] == "INSUFFICIENT_DATA"
-    assert safe_pay["total_criteria_count"] == 16
+    # The adapter removes them before scoring:
+    assert filter_scorable_findings([r for r in finding_rows if r.category == "website"]) == []
+    assert filter_scorable_findings([r for r in finding_rows if r.category == "payment"]) == []
 
 
 def test_person_a_response_schema_and_db_constraints_compatibility() -> None:

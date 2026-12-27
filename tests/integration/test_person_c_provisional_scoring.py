@@ -10,6 +10,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from backend.database.models import Evidence
 from backend.evidence import EvidenceStore
 from backend.intelligence import risk_engine
 from backend.investigation import infra_tls
@@ -88,7 +89,7 @@ def test_nothing_known_is_never_scored_as_safe():
     assert {c["status"] for c in _derive().values()} == {"NOT_ASSESSABLE"}
 
 
-def test_provisional_score_is_labelled_and_payment_is_withheld(env):
+def test_provisional_score_is_labelled_and_missing_payment_evidence_is_not_scored(env):
     inv_id = _seed_investigation(env["Session"], [("website", "WEB_HTML_FORMS", "ABSENT"),
                                                   ("website", "WEB_REDIRECT_CHAIN", "ABSENT"),
                                                   ("payment", "PAYMENT_SLOT_01", "NOT_ASSESSABLE")])
@@ -98,10 +99,76 @@ def test_provisional_score_is_labelled_and_payment_is_withheld(env):
         assert out["configuration_status"] == "PROVISIONAL" and "provisional" in out["scoring_version"]
         assert out["website_risk"]["score_percentage"] == 0.0 and out["website_risk"]["risk_band"] == "LOW"
         assert out["website_risk"]["coverage_percentage"] == round(2 / 6 * 100, 2)
-        assert out["payment_risk"]["score_percentage"] is None and out["payment_risk"]["risk_band"] == "UNCONFIGURED"
+        assert out["payment_risk"]["score_percentage"] is None and out["payment_risk"]["risk_band"] == "INSUFFICIENT_DATA"
         assert assessment_to_dict(score_investigation(db, inv_id))["website_risk"]["risk_band"] == "UNCONFIGURED"
     finally:
         db.close()
+
+
+def _pay(text="Welcome to our library.", indicators=(), others=0):
+    out = pr.derive_payment_criteria(text, "ev-html", [
+        {"indicator_type": t, "normalized_value": v} for t, v in indicators], "ev-pay", others)
+    return {c["criterion_code"][:11]: c["status"] for c in out}
+
+
+@pytest.mark.parametrize(
+    ("text", "code", "expected"),
+    [
+        ("Enter card number, CVV and OTP to continue.", "PROV_PAY_01", "PRESENT"),
+        ("Never share your OTP or UPI PIN with anyone.", "PROV_PAY_01", "ABSENT"),
+        ("Enter your PIN code for delivery.", "PROV_PAY_01", "ABSENT"),
+        ("Scan this QR code and receive your refund.", "PROV_PAY_02", "PRESENT"),
+        ("Enter UPI PIN to receive Rs 5,000 cashback.", "PROV_PAY_02", "PRESENT"),
+        ("UPI PIN is not required to receive money.", "PROV_PAY_02", "ABSENT"),
+        ("Scan the QR code to pay at the counter.", "PROV_PAY_02", "ABSENT"),
+        ("Pay GST and processing charges of Rs 12,500 to release prize money.", "PROV_PAY_03", "PRESENT"),
+        ("Pay Rs 1,499 processing fee first.", "PROV_PAY_03", "PRESENT"),
+        ("Pay your school fees online.", "PROV_PAY_03", "ABSENT"),
+    ],
+)
+def test_payment_text_criteria(text, code, expected):
+    assert _pay(text)[code] == expected
+
+
+def test_payment_payee_criteria():
+    one, two = ("upi_id", "a@upi"), ("upi_id", "b@upi")
+    assert {_pay()[f"PROV_PAY_0{n}"] for n in (4, 5, 6)} == {"NOT_ASSESSABLE"}
+    assert _pay(indicators=[one])["PROV_PAY_04"] == "ABSENT"
+    assert _pay(indicators=[one], others=2)["PROV_PAY_04"] == "PRESENT"
+    assert _pay(indicators=[one])["PROV_PAY_05"] == "PRESENT"
+    assert _pay(indicators=[one, ("payment_provider_ref", "razorpay")])["PROV_PAY_05"] == "ABSENT"
+    assert _pay(indicators=[one])["PROV_PAY_06"] == "ABSENT"
+    assert _pay(indicators=[one, two])["PROV_PAY_06"] == "PRESENT"
+    assert set(_pay(text=None).values()) == {"NOT_ASSESSABLE"}
+
+
+def test_provisional_codes_never_reuse_official_ones():
+    assert all(c.startswith("PROV_PAY_") for c in pr.PAYMENT_RULES)
+
+
+def test_payment_score_uses_verified_evidence_and_other_complaints(env):
+    services = env["services"]
+    services.settings = dataclasses.replace(services.settings, risk_rules_profile="provisional")
+    first = _upload(env["client"], f"See {SYNTH_URL}, paid demo@upi", "SYN-PAY-1")
+    risk = _run(env["client"], first)["assessments"][0]
+    assert risk["payment_score_pct"] is not None
+    detail = lambda i: env["client"].get(f"/api/v1/orchestration/investigations/{i}").json()  # noqa: E731
+    rules = {r["criterion_code"]: r for r in detail(risk["investigation_id"])["risk_assessments"][0]["payment_risk"]["contributing_rules"]}
+    assert rules["PROV_PAY_04_REPORTED_PAYEE"]["status"] == "ABSENT"
+    assert rules["PROV_PAY_05_DIRECT_PAYEE"]["status"] == "PRESENT" and rules["PROV_PAY_05_DIRECT_PAYEE"]["evidence_ids"]
+
+    second = _upload(env["client"], f"Also {SYNTH_URL}, paid demo@upi", "SYN-PAY-2")
+    risk2 = _run(env["client"], second)["assessments"][0]
+    assert risk2["payment_score_pct"] > risk["payment_score_pct"]  # the payee is now in another complaint
+
+    db = env["Session"]()
+    try:
+        for ev in db.query(Evidence).filter(Evidence.investigation_id == risk2["investigation_id"]).all():
+            env["store"].resolve_artifact_path(ev.storage_path).write_bytes(b"tampered")
+    finally:
+        db.close()
+    again = env["client"].post(f"/api/v1/orchestration/investigations/{risk2['investigation_id']}/score").json()
+    assert again["payment_risk"]["risk_band"] == "INSUFFICIENT_DATA"
 
 
 def test_official_rules_override_the_provisional_profile(env, monkeypatch):
