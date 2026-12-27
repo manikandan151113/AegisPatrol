@@ -7,6 +7,7 @@ import socket
 import ssl
 from datetime import datetime, timezone
 
+import certifi
 from cryptography import x509
 from cryptography.x509.oid import ExtensionOID
 
@@ -84,8 +85,12 @@ def _connect_and_fetch_der(
     timeout_seconds: float,
     verify: bool,
 ) -> tuple[bytes, str | None]:
-    ctx = ssl.create_default_context() if verify else ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    if not verify:
+    if verify:
+        # Windows installs some public roots only on demand, so its store alone rejects valid sites.
+        ctx = ssl.create_default_context()
+        ctx.load_verify_locations(cafile=certifi.where())
+    else:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
 

@@ -127,7 +127,7 @@ class LocalLlm:
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             "format": schema,
             "stream": False,
-            "options": {"temperature": 0, "num_ctx": 4096},
+            "options": {"temperature": 0, "seed": 0, "num_ctx": 4096},
         }
         try:
             async with self._client() as client:

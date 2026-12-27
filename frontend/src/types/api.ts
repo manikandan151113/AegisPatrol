@@ -87,6 +87,8 @@ export interface ModelClassification {
   model?: string;
   website_type?: string;
   fraud_type?: string;
+  /** What the complaint alone alleges; says nothing about the page. */
+  complaint_fraud_type?: string;
   confidence?: number;
   reasons?: string[];
 }
@@ -134,6 +136,7 @@ export interface RiskAssessment {
   excluded_findings: { criterion_code: string; category: string; status: string; reason: string }[];
   partial_collection: boolean;
   model_classification?: ModelClassification | null;
+  configuration_status?: string | null;
   scoring_version: string;
   assessed_at: string;
 }

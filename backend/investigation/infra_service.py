@@ -442,6 +442,25 @@ class InfrastructureInvestigationService:
                         details={"validation_detail": tls_record.validation_detail},
                     )
                 )
+            elif "local issuer certificate" in (tls_record.validation_detail or "") and (
+                tls_record.validation_status == TlsValidationStatus.VERIFICATION_FAILED
+            ):
+                # The chain couldn't be built here (e.g. a missing intermediate): unknown, not proven bad.
+                findings.append(
+                    InfrastructureFinding(
+                        investigation_id=inv_id,
+                        criterion_code="INFRA_TLS_CERTIFICATE",
+                        title="TLS Certificate Observed",
+                        status=FindingStatus.NOT_ASSESSABLE,
+                        not_assessable_reason="TLS_CHAIN_UNVERIFIED",
+                        severity_hint="unknown",
+                        evidence_ids=tls_ev,
+                        details={
+                            "validation_status": tls_record.validation_status.value,
+                            "validation_detail": tls_record.validation_detail,
+                        },
+                    )
+                )
             else:
                 findings.append(
                     InfrastructureFinding(

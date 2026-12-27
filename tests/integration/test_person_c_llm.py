@@ -58,6 +58,10 @@ class FakeOllama:
         system = body["messages"][0]["content"]
         if system.startswith("You help police"):
             answer = self.classify
+        elif system.startswith("You label"):
+            answer = self.classify if isinstance(self.classify, str) else {"website_type": self.classify["website_type"]}
+        elif system.startswith("You sort"):
+            answer = self.classify if isinstance(self.classify, str) else {"fraud_type": self.classify["fraud_type"]}
         else:
             allowed = body["format"]["properties"]["choice"]["enum"]
             user = body["messages"][1]["content"]
@@ -231,6 +235,29 @@ async def test_tampered_snapshot_is_not_shown_to_the_model(env):
     user_msg = fake.calls[-1]["body"]["messages"][1]["content"]
     assert "tampered" not in user_msg and "HTML snapshot not used" in user_msg
     assert result["status"] == "OK"
+
+
+@pytest.mark.asyncio
+async def test_page_type_never_depends_on_the_complaint():
+    fake = FakeOllama()
+    page = {"target_url": SYNTH_URL, "page_title": "Example", "page_text": "Library opening hours", "page_note": "", "blocked": False}
+    for complaint in ("Fake KYC desk took my money", "Fake electricity bill"):
+        await classifier.classify_inputs(fake.llm(), {**page, "complaint": complaint})
+    by_prompt = [c["body"]["messages"] for c in fake.calls if c["path"] == "/api/chat"]
+    page_calls = [m[1]["content"] for m in by_prompt if m[0]["content"] == classifier.PAGE_PROMPT]
+    assert len(page_calls) == 2 and page_calls[0] == page_calls[1]
+    assert "KYC desk" not in page_calls[0]
+    complaint_calls = [m[1]["content"] for m in by_prompt if m[0]["content"] == classifier.COMPLAINT_PROMPT]
+    assert "Library" not in complaint_calls[0] and "KYC desk" in complaint_calls[0]
+
+
+@pytest.mark.asyncio
+async def test_blocked_and_empty_pages_are_labelled_without_asking_the_model():
+    base = {"target_url": SYNTH_URL, "complaint": "x", "page_title": None, "page_text": "", "page_note": "", "blocked": False}
+    llm = FakeOllama().llm()
+    assert (await classifier.classify_inputs(llm, {**base, "blocked": True}))["website_type"] == "BLOCKED_OR_CAPTCHA"
+    assert (await classifier.classify_inputs(llm, base))["website_type"] == "PARKED_OR_EMPTY"
+    assert (await classifier.classify_inputs(llm, {**base, "page_note": "No HTML snapshot."}))["website_type"] == "OTHER"
 
 
 # --- agentic next step --------------------------------------------------------------------

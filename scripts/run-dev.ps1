@@ -31,6 +31,14 @@ if (Test-Path $envFile) {
     Write-Host "Loaded settings from .env"
 }
 
+# Tesseract's installer doesn't add itself to PATH. Without it every website check is only "Partial".
+if (-not $env:TESSERACT_CMD -and -not (Get-Command tesseract -ErrorAction SilentlyContinue)) {
+    $tess = @("$env:ProgramFiles\Tesseract-OCR\tesseract.exe", "$env:LOCALAPPDATA\Programs\Tesseract-OCR\tesseract.exe") |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($tess) { $env:TESSERACT_CMD = $tess }
+    else { Write-Host "Tesseract not found: website checks will be Partial. Install: winget install tesseract-ocr.tesseract" -ForegroundColor Yellow }
+}
+
 $backend = Start-Process -FilePath $python -WorkingDirectory $root -PassThru -NoNewWindow `
     -ArgumentList "-m", "uvicorn", "backend.orchestration.app:app", "--host", "127.0.0.1", "--port", "8000"
 try {

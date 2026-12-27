@@ -22,6 +22,16 @@ describe("ModelView", () => {
     expect(screen.getByText(/isn't part of the risk score/).textContent).toContain("qwen2.5:7b");
   });
 
+  it("shows what the complaint alleges separately from what the page supports", () => {
+    render(
+      <ModelView
+        view={{ status: "OK", website_type: "INFORMATION_PAGE", fraud_type: "UNCLEAR", confidence: 0.2, complaint_fraud_type: "BANK_KYC_IMPERSONATION" }}
+      />,
+    );
+    expect(screen.getByText("Unclear")).toBeTruthy();
+    expect(screen.getByText(/Complaint alleges: Bank or KYC impersonation/)).toBeTruthy();
+  });
+
   it("says why there is no suggestion", () => {
     render(<ModelView view={{ status: "UNAVAILABLE", reason: "The local model took too long to answer." }} />);
     expect(screen.getByText(/took too long/)).toBeTruthy();

@@ -43,6 +43,12 @@ export function ModelView({ view }: { view: ModelClassification | null | undefin
             <span> · {WEBSITE_TYPES[view.website_type ?? ""] ?? view.website_type}</span>
             <span className="chip chip-info">{Math.round((view.confidence ?? 0) * 100)}% confidence</span>
           </p>
+          {view.complaint_fraud_type && (
+            <p className="hint">
+              Complaint alleges: {FRAUD_TYPES[view.complaint_fraud_type] ?? view.complaint_fraud_type}. The line above is
+              what the captured page supports.
+            </p>
+          )}
           {view.reasons && view.reasons.length > 0 && (
             <ul className="notes">
               {view.reasons.map((r) => (

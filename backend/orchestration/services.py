@@ -12,12 +12,26 @@ from backend.database.connection import SessionLocal
 from backend.database.models import Evidence, Finding, Investigation
 from backend.evidence import EvidenceStore
 from backend.investigation.api_adapter import InvestigationApiController
+from backend.investigation.infra_models import RdapRecord
+from backend.investigation.infra_rdap import DEFAULT_IP_RDAP_BASE, RdapClient
 from backend.investigation.infra_service import InfrastructureInvestigationService
 from backend.investigation.person_b_pipeline import PersonBPipeline
 from backend.investigation.persistence_adapter import SqlAlchemySessionAdapter
 from backend.orchestration.auth import OfficerAuth
 from backend.orchestration.llm import LocalLlm, build_llm
+from backend.orchestration.planner import registered_domain
 from backend.orchestration.settings import OrchestrationSettings
+
+
+# Asked directly first: it answers or refers to the right registry. rdap.org is the fallback.
+IP_RDAP_BASES = ("https://rdap.arin.net/registry/ip/", DEFAULT_IP_RDAP_BASE)
+
+
+class RegisteredDomainRdapClient(RdapClient):
+    """Registries only hold registered domains, so www.example.com is looked up as example.com."""
+
+    async def lookup_domain(self, domain: str) -> RdapRecord:
+        return await super().lookup_domain(registered_domain(domain))
 
 
 @dataclass
@@ -42,7 +56,9 @@ def build_services(
     settings.evidence_root.mkdir(parents=True, exist_ok=True)
     store = evidence_store or EvidenceStore(evidence_root=settings.evidence_root)
     if pipeline is None:
-        infra = InfrastructureInvestigationService(evidence_store=store)
+        infra = InfrastructureInvestigationService(
+            evidence_store=store, rdap_client=RegisteredDomainRdapClient(ip_base_urls=IP_RDAP_BASES)
+        )
         pipeline = PersonBPipeline(evidence_store=store, infra_service=infra, max_concurrent_investigations=2)
     persistence = SqlAlchemySessionAdapter(
         session_factory,

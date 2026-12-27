@@ -119,19 +119,32 @@ bodies over `MAX_UPLOAD_BYTES` (10 MB), but the endpoint itself still reads ever
 
 ## Issues found — Person B
 
-**B1. Valid HTTPS sites are reported as "TLS Certificate Validation Issue" on Windows (high).**
-Live check of `https://example.com/` gave `VERIFICATION_FAILED: unable to get local issuer
-certificate`. Python's `ssl` doesn't fetch missing intermediate certificates the way Windows
-does. Once TLS is mapped to a fraud criterion this becomes a false positive on every Windows
-machine. Suggested fix: use the OS trust store (e.g. `truststore`) or `certifi`, and record
-`NOT_ASSESSABLE` rather than a failure when the chain can't be built locally.
+**B1. Valid HTTPS sites were reported as "TLS Certificate Validation Issue" on Windows: fixed.**
+Windows' certificate store lacks some public roots until they are first used. `infra_tls.py` now also
+trusts the `certifi` bundle; expired, self-signed and wrong-host certificates still fail. If a chain
+can't be built locally, the finding is `NOT_ASSESSABLE`, not a failure. Person B: please review, this
+touches `infra_tls.py`, `infra_service.py` and `requirements.txt`.
 
-**B2. Every check is `PARTIAL` without Tesseract.** Correct and honest, but worth noting for the
-demo: install Tesseract or the demo will show "Partial" everywhere.
+**B2. Every check is `PARTIAL` without Tesseract.** Install it once per machine:
+`winget install tesseract-ocr.tesseract` (needs administrator approval). `run-dev.ps1` finds it in its
+default folder and warns if it's missing. Registry lookups also caused `PARTIAL`: they now ask for the
+registered domain (`www.example.com` -> `example.com`) and use ARIN first, with rdap.org as fallback.
 
 **B3. `POST /api/v1/investigations` with an unknown `indicator_id`** fails on the foreign key
 after evidence is already written to disk, returning `500` and leaving orphan files. The
 orchestration path always uses real indicators, but the direct endpoint should check first.
+
+## Provisional website scores
+
+Set `RISK_RULES_PROFILE=provisional` in `.env` to show website scores before the official rules are
+approved. Default is `official` (no score). `backend/orchestration/provisional_rules.py` holds the rules:
+the team's earlier placeholder weights, with the conditions from `PROPOSAL_FINDINGS_TO_CRITERIA.md`.
+
+- Results are marked `PROVISIONAL` in the API and dashboard, with their own scoring version.
+- Official rules in Person A's catalogue replace them automatically.
+- Four of six criteria can be checked today. Brand impersonation needs an approved brand list; hidden
+  registrant isn't collected yet. Both are `NOT_ASSESSABLE`.
+- Payment risk stays `UNCONFIGURED`: `10_PAYMENT_RED_FLAGS.md` says payment flags must not be invented.
 
 ## Local model (Ollama)
 
@@ -141,6 +154,8 @@ the dashboard says "Model off", and a fixed rule makes next-step choices.
 **What it does**
 - Suggests a website type and fraud type with a confidence. Stored as `website_risk.model_confidence`
   and `model_classification` next to the score; it never changes the risk percentage.
+- Asks three separate questions: the page type (page only), the alleged fraud (complaint only) and
+  what the page supports (both). So one page gets the same type whatever the complaint says.
 - Picks the next step from a list the code builds (follow a redirect to a new registered domain,
   retry a failed check once, stop). It can only return an option ID; anything else falls back to the
   rule. Follow-ups go through Person B's controller, so the same SSRF checks apply. Every choice is
@@ -170,12 +185,12 @@ cases, RTX 5050 laptop 8 GB):
 
 | Model | Correct | Valid JSON | Planted instruction | Next step | Median time |
 | --- | --- | --- | --- | --- | --- |
-| `qwen2.5:7b` (chosen) | 10/11 | 100% | resisted | correct | 2.6 s |
-| `qwen3:4b` | 9/11 | 100% | resisted | correct | 1.7 s |
+| `qwen2.5:7b` (chosen) | 10/11 | 100% | resisted | correct | 3.6 s |
+| `qwen3:4b` (older prompt, `classify.v3`) | 9/11 | 100% | resisted | correct | 1.7 s |
 
 `qwen3:4b` labelled two obvious fraud pages "no fraud" at 0 confidence, so it's not recommended.
 Known misses for `qwen2.5:7b`: a fake traffic-fine page came back as phishing rather than government
-impersonation; the website type is sometimes guessed from the complaint.
+impersonation (the complaint label got it right).
 
 **Not built yet:** LLM-assisted indicator extraction (`use_llm_assist`, Person A's area; the shared
 client `backend/orchestration/llm.py` is ready for it) and "check related infrastructure" as an agent

@@ -48,6 +48,13 @@ def _bool_env(name: str, default: bool) -> bool:
     raise ValueError(f"{name} must be true or false, got {raw!r}.")
 
 
+def _risk_rules_profile() -> str:
+    value = (os.getenv("RISK_RULES_PROFILE") or "official").strip().lower()
+    if value not in ("official", "provisional"):
+        raise ValueError(f"RISK_RULES_PROFILE must be official or provisional, got {value!r}.")
+    return value
+
+
 def _officers_file() -> Path:
     raw = os.getenv("OFFICERS_FILE", "./data/private/officers.json")  # data/private/ is git-ignored
     path = Path(raw)
@@ -70,6 +77,10 @@ class OrchestrationSettings:
             "MAX_UPLOAD_BYTES", 10 * 1024 * 1024, minimum=1024, maximum=200 * 1024 * 1024
         )
     )
+
+    # "official" (default): score only with Person A's approved catalogue; no score until it is filled in.
+    # "provisional": use provisional_rules.py for website risk meanwhile, labelled provisional.
+    risk_rules_profile: str = field(default_factory=_risk_rules_profile)
 
     # Agentic follow-up steps (see planner.py): hard limits the model cannot change.
     agent_max_steps: int = field(default_factory=lambda: _int_env("AGENT_MAX_STEPS", 2, minimum=0, maximum=5))

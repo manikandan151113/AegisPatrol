@@ -58,10 +58,10 @@ from backend.intelligence.normalization import compute_dedup_hash, normalize_url
 from backend.orchestration.classifier import classify_investigation
 from backend.orchestration.planner import candidate_actions, choose_next
 from backend.orchestration.scoring import (
-    ORCHESTRATION_SCORING_VERSION,
     SCORABLE_INVESTIGATION_STATUSES,
     ScoringConflict,
     score_investigation,
+    scoring_version,
 )
 from backend.orchestration.services import OrchestrationServices
 
@@ -323,7 +323,7 @@ def build_case_workflow(services: OrchestrationServices, *, use_langgraph: bool 
             db.query(RiskAssessment)
             .filter(
                 RiskAssessment.investigation_id == investigation_id,
-                RiskAssessment.scoring_version == ORCHESTRATION_SCORING_VERSION,
+                RiskAssessment.scoring_version == scoring_version(services.settings.risk_rules_profile),
             )
             .order_by(RiskAssessment.assessed_at.desc())
             .first()
@@ -368,7 +368,11 @@ def build_case_workflow(services: OrchestrationServices, *, use_langgraph: bool 
                 confidence = view.get("confidence") if view and view.get("status") == "OK" else None
                 try:
                     a = score_investigation(
-                        db, inv["investigation_id"], model_confidence=confidence, model_classification=view
+                        db,
+                        inv["investigation_id"],
+                        model_confidence=confidence,
+                        model_classification=view,
+                        rules_profile=services.settings.risk_rules_profile,
                     )
                 except ScoringConflict as exc:
                     errors.append(str(exc))

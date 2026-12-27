@@ -97,10 +97,23 @@ export function InvestigationPage({
               <RiskMeter label="Payment risk" risk={latest.payment_risk} />
             </div>
             <p className="hint">
+              {latest.configuration_status === "PROVISIONAL" && (
+                <strong>Provisional website score: these rules are not officially approved. </strong>
+              )}
               Scored {formatTime(latest.assessed_at)} with rules {latest.scoring_version}.
               {[latest.website_risk.risk_band, latest.payment_risk.risk_band].includes("UNCONFIGURED") &&
-                " No percentage is shown until the official criteria are approved."}
+                " Where rules aren't approved yet, no percentage is shown."}
             </p>
+            {latest.website_risk.contributing_rules.length > 0 && (
+              <ul className="notes">
+                {latest.website_risk.contributing_rules.map((r) => (
+                  <li key={r.criterion_code}>
+                    {r.title}: <strong>{r.status === "PRESENT" ? "yes" : "no"}</strong>
+                    {r.status === "PRESENT" && ` (${r.reason})`}
+                  </li>
+                ))}
+              </ul>
+            )}
             <ModelView view={latest.model_classification} />
             {latest.excluded_findings.length > 0 && (
               <details className="excluded">

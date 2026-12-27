@@ -325,9 +325,19 @@ class ScoreRequest(BaseModel):
 
 
 @router.post("/orchestration/investigations/{investigation_id}/score", tags=["Orchestration"])
-def score(investigation_id: str, body: ScoreRequest | None = None, db: Session = Depends(get_db)):
+def score(
+    investigation_id: str,
+    body: ScoreRequest | None = None,
+    db: Session = Depends(get_db),
+    services: OrchestrationServices = Depends(get_services),
+):
     try:
-        a = score_investigation(db, investigation_id, model_confidence=(body.model_confidence if body else None))
+        a = score_investigation(
+            db,
+            investigation_id,
+            model_confidence=(body.model_confidence if body else None),
+            rules_profile=services.settings.risk_rules_profile,
+        )
     except ScoringNotFound:
         raise not_found("Investigation", investigation_id)
     except ScoringConflict as exc:

@@ -1,7 +1,8 @@
 # Proposal: turn Person B's findings into Person A's risk criteria
 
 **Status:** proposal from Person C, needs agreement from Person A, Person B and the team lead.
-Nothing here is implemented yet, and no shared contract file was changed.
+`WEB_01`, `02`, `04` and `05` are implemented as opt-in provisional rules
+(`RISK_RULES_PROFILE=provisional`). No shared contract file was changed.
 
 > **Update, 27 Dec 2026:** Person A removed the placeholder `WEB_*` and `TBD_PAY_*` rules
 > (`a6b65ba`). Scores now read `UNCONFIGURED` until official rules are approved. The text below

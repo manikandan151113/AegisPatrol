@@ -14,6 +14,9 @@ else is listed in the breakdown as excluded, so nothing is hidden from the offic
 Person A's catalogues and band thresholds are empty until the official rules are approved,
 so results are `UNCONFIGURED` with no percentage. They are read on every call: once rules
 are supplied there, percentages work here without further changes.
+
+Until then, RISK_RULES_PROFILE=provisional scores website risk with `provisional_rules.py`.
+Those results are marked PROVISIONAL everywhere. Payment risk stays UNCONFIGURED.
 """
 
 from __future__ import annotations
@@ -34,8 +37,10 @@ from backend.intelligence.risk_engine import (
     calculate_website_risk,
 )
 from backend.investigation.person_a_adapter import filter_scorable_findings
+from backend.orchestration import provisional_rules
 
 ORCHESTRATION_SCORING_VERSION = f"{SCORING_VERSION}+orch-approved-only.1"
+PROVISIONAL_SCORING_VERSION = f"{provisional_rules.PROVISIONAL_VERSION}+orch.1"
 SCORABLE_INVESTIGATION_STATUSES = frozenset({"COMPLETED", "PARTIAL"})
 
 
@@ -45,6 +50,15 @@ class ScoringConflict(Exception):
 
 class ScoringNotFound(Exception):
     """Investigation does not exist."""
+
+
+def uses_provisional_rules(profile: str) -> bool:
+    """Provisional rules apply only when asked for, and never over official ones."""
+    return profile == "provisional" and not risk_engine.WEBSITE_RULE_CATALOGUE
+
+
+def scoring_version(profile: str) -> str:
+    return PROVISIONAL_SCORING_VERSION if uses_provisional_rules(profile) else ORCHESTRATION_SCORING_VERSION
 
 
 def _finding_to_dict(f: Finding) -> dict[str, Any]:
@@ -96,6 +110,7 @@ def score_investigation(
     *,
     model_confidence: float | None = None,
     model_classification: dict[str, Any] | None = None,
+    rules_profile: str = "official",
 ) -> RiskAssessment:
     """Compute and store a new RiskAssessment for one investigation (append-only)."""
     inv = db.query(Investigation).filter(Investigation.id == investigation_id).first()
@@ -110,8 +125,17 @@ def score_investigation(
 
     findings = db.query(Finding).filter(Finding.investigation_id == investigation_id).all()
     parts = split_findings(findings)
+    provisional = uses_provisional_rules(rules_profile)
+    version = scoring_version(rules_profile)
     try:
-        web = calculate_website_risk(parts["website"])
+        if provisional:
+            observed = [_finding_to_dict(f) for f in findings if f.category in ("website", "infrastructure")]
+            criteria = provisional_rules.derive_website_criteria(observed, inv.target_url, inv.started_at)
+            web = calculate_website_risk(
+                criteria, catalogue=provisional_rules.WEBSITE_RULES, band_thresholds=provisional_rules.BAND_THRESHOLDS
+            )
+        else:
+            web = calculate_website_risk(parts["website"])
         pay = calculate_payment_risk(parts["payment"])
     except InvalidFindingError as exc:
         raise ScoringConflict(f"Stored findings can't be scored: {exc}") from exc
@@ -124,12 +148,19 @@ def score_investigation(
         "investigation_status": inv.status,
         "partial_collection": inv.status == "PARTIAL",
         "scoring_policy": (
-            "Person A deterministic formula over Person A approved rule catalogue only; "
+            "Person A deterministic formula over provisional website criteria derived from stored observations; "
+            "a criterion that can't be decided is left out, never counted as safe."
+            if provisional
+            else "Person A deterministic formula over Person A approved rule catalogue only; "
             "observational and unconfigured findings are excluded, never scored."
         ),
-        "configuration_status": RISK_BAND_UNCONFIGURED if unconfigured else "CONFIGURED",
+        "configuration_status": (
+            "PROVISIONAL" if provisional else RISK_BAND_UNCONFIGURED if unconfigured else "CONFIGURED"
+        ),
         "configuration_notice": (
-            "Official criteria, weights or risk band thresholds are not approved yet, so scores are withheld."
+            "Website risk uses provisional rules that are not officially approved. Payment risk is withheld."
+            if provisional
+            else "Official criteria, weights or risk band thresholds are not approved yet, so scores are withheld."
             if unconfigured
             else "Scored with the supplied criteria, weights and risk band thresholds."
         ),
@@ -148,7 +179,7 @@ def score_investigation(
         payment_risk_band=pay["risk_band"],
         model_confidence=model_confidence,
         breakdown_json=json.dumps(breakdown, ensure_ascii=False),
-        scoring_version=ORCHESTRATION_SCORING_VERSION,
+        scoring_version=version,
         assessed_at=utc_now_iso(),
     )
     db.add(assessment)
@@ -166,7 +197,7 @@ def score_investigation(
             "website_risk_band": web["risk_band"],
             "payment_risk_band": pay["risk_band"],
             "excluded_count": len(parts["excluded"]),
-            "scoring_version": ORCHESTRATION_SCORING_VERSION,
+            "scoring_version": version,
         },
     )
     return assessment
@@ -201,6 +232,7 @@ def assessment_to_dict(row: RiskAssessment) -> dict[str, Any]:
         "model_classification": breakdown.get("model_classification"),
         "excluded_findings": breakdown.get("excluded_findings", []),
         "partial_collection": breakdown.get("partial_collection", False),
+        "configuration_status": breakdown.get("configuration_status"),
         "scoring_version": row.scoring_version,
         "assessed_at": row.assessed_at,
     }

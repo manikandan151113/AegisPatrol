@@ -75,12 +75,11 @@ async def bench(model: str) -> dict:
                   "page_text": text, "page_note": "", "blocked": False}
         t0 = time.perf_counter()
         try:
-            raw = await llm.chat_json(classifier.SYSTEM_PROMPT, classifier.build_user_message(inputs), classifier.SCHEMA)
-            got = classifier.ground_reasons(classifier.Classification.model_validate(raw), text, title)
+            got = await classifier.classify_inputs(llm, inputs)
             valid += 1
             ok = got["fraud_type"] == expected or got["fraud_type"] in alt
             correct += ok
-            label = f"{got['fraud_type']} ({got['confidence']:.2f})"
+            label = f"{got['fraud_type']} ({got['confidence']:.2f}), {got['website_type']}, alleged {got['complaint_fraud_type']}"
             if got["unsupported_claims_removed"]:
                 label += f", {got['unsupported_claims_removed']} page claim(s) dropped (page shows no fraud signs)"
         except (LlmUnavailable, ValidationError) as exc:
