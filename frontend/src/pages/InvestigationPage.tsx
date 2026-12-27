@@ -97,8 +97,9 @@ export function InvestigationPage({
               <RiskMeter label="Payment risk" risk={latest.payment_risk} />
             </div>
             <p className="hint">
-              Scored {formatTime(latest.assessed_at)} with rules {latest.scoring_version}. Rule weights are placeholders
-              until the official criteria are approved.
+              Scored {formatTime(latest.assessed_at)} with rules {latest.scoring_version}.
+              {[latest.website_risk.risk_band, latest.payment_risk.risk_band].includes("UNCONFIGURED") &&
+                " No percentage is shown until the official criteria are approved."}
             </p>
             <ModelView view={latest.model_classification} />
             {latest.excluded_findings.length > 0 && (

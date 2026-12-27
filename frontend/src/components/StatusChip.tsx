@@ -20,6 +20,7 @@ const TONES: Record<string, Tone> = {
   AWAITING_OFFICER_REVIEW: "hold",
   NOT_ASSESSABLE: "muted",
   INSUFFICIENT_DATA: "muted",
+  UNCONFIGURED: "muted",
   UNVERIFIED: "muted",
   NOT_AVAILABLE: "muted",
 };
@@ -28,6 +29,7 @@ const LABELS: Record<string, string> = {
   AWAITING_OFFICER_REVIEW: "Awaiting review",
   INVESTIGATED_NOT_SCORED: "Investigated, not scored",
   INSUFFICIENT_DATA: "Not enough data",
+  UNCONFIGURED: "Rules not approved yet",
   NOT_ASSESSABLE: "Not assessable",
   APPROVE_ESCALATION: "Escalation approved",
   REQUEST_MORE_EVIDENCE: "More evidence requested",

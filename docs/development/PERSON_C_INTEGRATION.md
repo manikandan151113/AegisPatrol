@@ -103,13 +103,11 @@ browser talks to one origin.
 
 ## Issues found — Person A
 
-**A1. Unknown criterion codes are scored as risk (high).** `_compute_category_risk()` gives any
-code it doesn't know weight 2.0, and Person B stores observational findings. Proven by
-`test_valid_tls_no_longer_inflates_risk`: a valid TLS certificate plus a page title scores
-**100% CRITICAL** through `POST /api/v1/risk/score/{id}`. The orchestration layer works around
-it by scoring approved catalogue codes only, but Person A's endpoint is still live and its
-result becomes the "latest" assessment if called. Suggested fix: ignore codes not in the
-catalogue (list them as excluded) instead of defaulting to 2.0.
+**A1. Unknown criterion codes were scored as risk: fixed by Person A** (`a6b65ba`, merged
+locally). A valid TLS certificate used to score 100% CRITICAL through `POST /api/v1/risk/score/{id}`.
+The engine no longer invents weights: with no approved rules it returns `UNCONFIGURED` and no
+percentage. Orchestration still scores approved codes only, and starts giving percentages once
+rules, weights and thresholds are filled in in `risk_engine.py`.
 
 **A2. `PARTIAL` investigations get `409`.** Person B returns `PARTIAL` whenever OCR is missing,
 which is the normal case on Windows. Orchestration scores `PARTIAL` and flags it.
@@ -117,8 +115,7 @@ which is the normal case on Windows. Orchestration scores `PARTIAL` and flags it
 **A3. Upload size is unbounded** in `backend/api/complaints.py`. The composed app now rejects
 bodies over `MAX_UPLOAD_BYTES` (10 MB), but the endpoint itself still reads everything.
 
-**A4. Small:** `backend/database/_init_.py` should be `__init__.py`; `requirements.txt` is not
-pinned; `@app.on_event` is deprecated in the installed FastAPI.
+**A4. Small:** `requirements.txt` is not pinned (the `__init__.py` typo is fixed in `0c013e0`); `@app.on_event` is deprecated in the installed FastAPI.
 
 ## Issues found — Person B
 
@@ -190,8 +187,8 @@ acceptable, or agree a new extraction source value.
 
 ## Decisions the team needs to make
 
-1. **Map Person B observations to Person A criteria.** Right now no stored finding matches an
-   approved criterion, so every score is honestly `INSUFFICIENT_DATA` (0% coverage). Example:
+1. **Map Person B observations to Person A criteria.** Right now there are no
+   approved criteria, so every score is honestly `UNCONFIGURED`. Approve the rules first, then map. Example:
    should `WEB_01_NO_TLS` be derived from `INFRA_TLS_CERTIFICATE`? That needs B1 fixed first.
 2. **Approve `PARTIAL`** in `05_API_CONTRACT.md` / `06_DATABASE_SCHEMA.md`.
 3. **Approve the extra artifact types** (`payment_analysis_json`, `http_headers`, `redirect_chain`).

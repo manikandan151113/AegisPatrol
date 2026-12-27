@@ -17,6 +17,7 @@ from sqlalchemy.orm import sessionmaker
 from backend.database.connection import Base, get_db
 from backend.database.models import Evidence, Finding, Investigation, generate_uuid, utc_now_iso
 from backend.evidence import AuditLogger, EvidenceStore
+from backend.intelligence import risk_engine
 from backend.intelligence.risk_engine import RiskScoringService
 from backend.investigation.person_b_pipeline import PersonBPipeline
 from backend.orchestration.app import create_app
@@ -201,17 +202,17 @@ def _seed_investigation(Session, findings: list[tuple[str, str, str]]) -> str:
 
 
 def test_valid_tls_no_longer_inflates_risk(env):
-    """Person A's engine scores observational INFRA_TLS_CERTIFICATE=PRESENT as risk; orchestration must not."""
+    """A valid certificate is an observation: neither Person A's engine nor orchestration may score it."""
     Session = env["Session"]
     inv_id = _seed_investigation(Session, [("infrastructure", "INFRA_TLS_CERTIFICATE", "PRESENT"),
                                            ("website", "WEB_PAGE_TITLE", "PRESENT")])
     db = Session()
     try:
-        legacy = RiskScoringService(db).evaluate_investigation(inv_id)
-        assert legacy.website_score_pct == 100.0  # documents the Person A hazard
+        direct = RiskScoringService(db).evaluate_investigation(inv_id)
+        assert direct.website_score_pct is None  # was 100.0 before Person A's fix
         fixed = score_investigation(db, inv_id)
         assert fixed.website_score_pct is None
-        assert fixed.website_risk_band == "INSUFFICIENT_DATA"
+        assert fixed.website_risk_band == "UNCONFIGURED"
     finally:
         db.close()
     body = env["client"].post(f"/api/v1/orchestration/investigations/{inv_id}/score").json()
@@ -219,7 +220,31 @@ def test_valid_tls_no_longer_inflates_risk(env):
     assert {"INFRA_TLS_CERTIFICATE", "WEB_PAGE_TITLE"} <= excluded
 
 
-def test_approved_criteria_are_still_scored(env):
+@pytest.fixture()
+def approved_rules(monkeypatch):
+    """Synthetic rules standing in for the official ones, which are not approved yet."""
+    monkeypatch.setattr(risk_engine, "WEBSITE_RULE_CATALOGUE", {
+        "WEB_01_NO_TLS": {"title": "No TLS", "weight": 2.0},
+        "WEB_02_YOUNG_DOMAIN": {"title": "Young domain", "weight": 2.5},
+        "WEB_03_BRAND_IMPERSONATION": {"title": "Brand impersonation", "weight": 3.0},
+    })
+    monkeypatch.setattr(risk_engine, "PAYMENT_RULE_CATALOGUE", {"PAY_X": {"title": "Pay", "weight": 1.0}})
+    monkeypatch.setattr(risk_engine, "APPROVED_RISK_BAND_THRESHOLDS", [(0.0, "LOW"), (25.0, "MEDIUM"), (50.0, "HIGH")])
+
+
+def test_corrupt_finding_is_a_conflict_not_a_crash(env, approved_rules):
+    inv_id = _seed_investigation(env["Session"], [("website", "WEB_01_NO_TLS", "PRESENT")])
+    db = env["Session"]()
+    try:
+        db.query(Finding).filter(Finding.investigation_id == inv_id).update({"evidence_ids_json": '{"not": "a list"}'})
+        db.commit()
+    finally:
+        db.close()
+    res = env["client"].post(f"/api/v1/orchestration/investigations/{inv_id}/score")
+    assert res.status_code == 409
+
+
+def test_approved_criteria_are_still_scored(env, approved_rules):
     inv_id = _seed_investigation(env["Session"], [("website", "WEB_01_NO_TLS", "PRESENT"),
                                                   ("website", "WEB_02_YOUNG_DOMAIN", "ABSENT"),
                                                   ("infrastructure", "INFRA_TLS_CERTIFICATE", "PRESENT")])
@@ -227,6 +252,9 @@ def test_approved_criteria_are_still_scored(env):
     web = body["website_risk"]
     assert web["assessable_criteria_count"] == 2
     assert web["score_percentage"] == round(2.0 / (2.0 + 2.5) * 100, 2)
+    assert web["risk_band"] == "MEDIUM"
+    assert body["payment_risk"]["risk_band"] == "INSUFFICIENT_DATA"
+    assert "INFRA_TLS_CERTIFICATE" in {e["criterion_code"] for e in body["excluded_findings"]}
     assert web["coverage_percentage"] < 100.0
     assert "WEB_03_BRAND_IMPERSONATION" in web["not_assessable_criteria"]
 

@@ -1,6 +1,6 @@
 // Shapes returned by the integrated AegisPatrol API (backend/orchestration/routes.py).
 
-export type RiskBand = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | "INSUFFICIENT_DATA";
+export type RiskBand = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | "INSUFFICIENT_DATA" | "UNCONFIGURED";
 export type Decision = "APPROVE_ESCALATION" | "REQUEST_MORE_EVIDENCE" | "DISMISS" | "HOLD";
 
 export interface ApiErrorBody {
@@ -121,7 +121,7 @@ export interface CategoryRisk {
   total_criteria_count: number;
   coverage_percentage: number;
   not_assessable_criteria: string[];
-  contributing_rules: { criterion_code: string; title: string; status: string; weight: number; reason: string }[];
+  contributing_rules: { criterion_code: string; title: string; status: string; weight: number | null; reason: string }[];
   model_confidence: number | null;
   linked_evidence_ids: string[];
 }

@@ -2,18 +2,18 @@
 
 Why this exists
 ---------------
-Person A's `RiskScoringService` scores *every* finding stored for an investigation and
-gives any criterion code it does not know a placeholder weight of 2.0. Person B stores
-observational findings (`WEB_PAGE_TITLE`, `INFRA_TLS_CERTIFICATE`, ...) and unconfigured
-payment slots (`PAYMENT_SLOT_01..16`). Scored directly, a site with a *valid* TLS
-certificate becomes riskier, and a CAPTCHA gate alone becomes 100% CRITICAL.
+Person B stores observational findings (`WEB_PAGE_TITLE`, `INFRA_TLS_CERTIFICATE`, ...)
+and unconfigured payment slots (`PAYMENT_SLOT_01..16`). They are facts, not fraud criteria,
+so they must never raise a score.
 
 This module keeps Person A's deterministic formula (`calculate_website_risk` /
 `calculate_payment_risk`) but feeds it only findings whose criterion code is in Person
 A's approved rule catalogues, using Person B's `filter_scorable_findings`. Everything
 else is listed in the breakdown as excluded, so nothing is hidden from the officer.
-Until the team maps Person B observations onto approved criteria, scores will honestly
-come out as INSUFFICIENT_DATA.
+
+Person A's catalogues and band thresholds are empty until the official rules are approved,
+so results are `UNCONFIGURED` with no percentage. They are read on every call: once rules
+are supplied there, percentages work here without further changes.
 """
 
 from __future__ import annotations
@@ -25,10 +25,11 @@ from sqlalchemy.orm import Session
 
 from backend.database.models import Finding, Investigation, RiskAssessment, generate_uuid, utc_now_iso
 from backend.database.repositories import AuditLogRepository
+from backend.intelligence import risk_engine
 from backend.intelligence.risk_engine import (
-    PAYMENT_RULE_CATALOGUE,
+    RISK_BAND_UNCONFIGURED,
     SCORING_VERSION,
-    WEBSITE_RULE_CATALOGUE,
+    InvalidFindingError,
     calculate_payment_risk,
     calculate_website_risk,
 )
@@ -36,8 +37,6 @@ from backend.investigation.person_a_adapter import filter_scorable_findings
 
 ORCHESTRATION_SCORING_VERSION = f"{SCORING_VERSION}+orch-approved-only.1"
 SCORABLE_INVESTIGATION_STATUSES = frozenset({"COMPLETED", "PARTIAL"})
-APPROVED_WEBSITE_CODES = frozenset(WEBSITE_RULE_CATALOGUE)
-APPROVED_PAYMENT_CODES = frozenset(PAYMENT_RULE_CATALOGUE)
 
 
 class ScoringConflict(Exception):
@@ -73,8 +72,8 @@ def split_findings(findings: list[Finding]) -> dict[str, Any]:
     web_all = [_finding_to_dict(f) for f in findings if f.category in ("website", "infrastructure")]
     pay_all = [_finding_to_dict(f) for f in findings if f.category == "payment"]
 
-    web_scorable = filter_scorable_findings(web_all, approved_rule_codes=APPROVED_WEBSITE_CODES)
-    pay_scorable = filter_scorable_findings(pay_all, approved_rule_codes=APPROVED_PAYMENT_CODES)
+    web_scorable = filter_scorable_findings(web_all, approved_rule_codes=frozenset(risk_engine.WEBSITE_RULE_CATALOGUE))
+    pay_scorable = filter_scorable_findings(pay_all, approved_rule_codes=frozenset(risk_engine.PAYMENT_RULE_CATALOGUE))
 
     web_codes = {f["criterion_code"] for f in web_scorable}
     pay_codes = {f["criterion_code"] for f in pay_scorable}
@@ -111,8 +110,12 @@ def score_investigation(
 
     findings = db.query(Finding).filter(Finding.investigation_id == investigation_id).all()
     parts = split_findings(findings)
-    web = calculate_website_risk(parts["website"])
-    pay = calculate_payment_risk(parts["payment"])
+    try:
+        web = calculate_website_risk(parts["website"])
+        pay = calculate_payment_risk(parts["payment"])
+    except InvalidFindingError as exc:
+        raise ScoringConflict(f"Stored findings can't be scored: {exc}") from exc
+    unconfigured = RISK_BAND_UNCONFIGURED in (web["risk_band"], pay["risk_band"])
 
     breakdown = {
         "website_risk": web,
@@ -124,8 +127,11 @@ def score_investigation(
             "Person A deterministic formula over Person A approved rule catalogue only; "
             "observational and unconfigured findings are excluded, never scored."
         ),
-        "placeholder_catalogue_notice": (
-            "Website and payment rule weights are TBD placeholders pending official specifications."
+        "configuration_status": RISK_BAND_UNCONFIGURED if unconfigured else "CONFIGURED",
+        "configuration_notice": (
+            "Official criteria, weights or risk band thresholds are not approved yet, so scores are withheld."
+            if unconfigured
+            else "Scored with the supplied criteria, weights and risk band thresholds."
         ),
         # Advisory local-model view (website and fraud type). Never used in the percentages above.
         "model_classification": model_classification,

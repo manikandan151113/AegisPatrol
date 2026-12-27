@@ -3,6 +3,10 @@
 **Status:** proposal from Person C, needs agreement from Person A, Person B and the team lead.
 Nothing here is implemented yet, and no shared contract file was changed.
 
+> **Update, 27 Dec 2026:** Person A removed the placeholder `WEB_*` and `TBD_PAY_*` rules
+> (`a6b65ba`). Scores now read `UNCONFIGURED` until official rules are approved. The text below
+> describes the earlier placeholder rules and still serves as the mapping proposal.
+
 ## The problem
 
 Person A scores six website criteria (`WEB_01`–`WEB_06`) and sixteen payment criteria
