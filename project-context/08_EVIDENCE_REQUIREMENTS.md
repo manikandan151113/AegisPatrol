@@ -1,16 +1,11 @@
 # 08 — Evidence Requirements
 
-## Purpose
-Defines how AegisPatrol collects, hashes, stores, and links evidence artifacts to cyber patrolling findings.
+> **Owner:** Person B (`backend/evidence/`), linked with Person A (`backend/database/`) and Person C (`frontend/`).
 
-## Ownership
-- `backend/evidence/` — Person B (coordinated with Person A for database linkage and Person C for UI rendering).
-
-## Core Principles
-- Every finding and risk factor should reference an immutable evidence identifier when applicable.
-- Store cryptographic hashes (e.g., SHA-256) and collection timestamps with each artifact.
-- Keep raw artifacts inside `evidence/` locally; `evidence/*` is gitignored except `evidence/.gitkeep`.
-- Never commit real captured evidence to Git.
-
-## Status
-Initialized specification placeholder — define metadata schema, retention policy, and verification format.
+## Core Requirements
+- **Traceability:** Every `PRESENT` or `ABSENT` finding should reference one or more `evidence_id` UUIDs when an artifact was captured.
+- **Integrity Hashing:** Compute `sha256_hash` (64-char lowercase hex) and `byte_size` at capture time; store metadata in the `evidence` table.
+- **Verification (`VERIFIED | UNVERIFIED | CORRUPTED`):** Re-compute SHA-256 against the file on disk before risk reporting or officer review.
+- **Supported Artifact Types:** `html_snapshot`, `http_headers`, `tls_certificate`, `dns_record`, `whois_record`, `screenshot`, `payment_page_dom`, `redirect_chain`.
+- **Storage Hygiene:** Save artifacts under `evidence/<investigation_id>/<evidence_id>.<ext>`. `evidence/*` is gitignored except `evidence/.gitkeep`.
+- **Retention Policy:** `TBD` (must align with official NCRP / local cyber-unit retention rules).
